@@ -10,6 +10,7 @@ import { CommerceService, EG_PHONE, normalizePhone } from '../../core/data/comme
 import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { PurchasableKind } from '../../core/models/commerce';
+import { DiscountCodeService } from '../../core/services/discount-code.service';
 import { StatePanelComponent } from '../../shared/ui/state-panel.component';
 
 type Method = 'online' | 'manual';
@@ -191,15 +192,30 @@ type Method = 'online' | 'manual';
                 <div class="relative flex-1">
                   <lucide-icon name="tag" [size]="16" class="input-icon" />
                   <input [value]="promo()" (input)="promo.set($any($event.target).value)" [placeholder]="'pay.summary.promo' | t"
-                    class="input h-10 text-sm" [attr.aria-label]="'pay.summary.promo' | t" />
+                    class="input h-10 text-sm uppercase" [attr.aria-label]="'pay.summary.promo' | t" />
                 </div>
-                <button type="button" class="btn btn-soft" (click)="applyPromo()">{{ 'pay.summary.apply' | t }}</button>
+                @if (appliedDiscount(); as disc) {
+                  <button type="button" class="btn btn-soft text-danger" (click)="clearPromo()">
+                    <lucide-icon name="x" [size]="14" />
+                  </button>
+                } @else {
+                  <button type="button" class="btn btn-soft" (click)="applyPromo()">{{ 'pay.summary.apply' | t }}</button>
+                }
               </div>
-              @if (promoMsg()) { <p class="field-error">{{ 'pay.summary.promoInvalid' | t }}</p> }
+              @if (appliedDiscount(); as disc) {
+                <div class="kv text-success font-semibold">
+                  <span class="flex items-center gap-1.5">
+                    <lucide-icon name="badge-check" [size]="14" />
+                    {{ i18n.lang() === 'ar' ? 'خصم (' + disc.code + ')' : 'Discount (' + disc.code + ')' }}
+                  </span>
+                  <span>-{{ 'access.price' | t: { n: (disc.discountEgp | number) ?? '' } }}</span>
+                </div>
+              }
+              @if (promoError()) { <p class="field-error">{{ promoError() }}</p> }
             </div>
             <div class="flex items-center justify-between">
               <span class="font-display text-base font-bold text-ink">{{ 'pay.summary.total' | t }}</span>
-              <span class="font-display text-[1.75rem] font-extrabold text-ink">{{ 'access.price' | t: { n: (it.priceEgp | number) ?? '' } }}</span>
+              <span class="font-display text-[1.75rem] font-extrabold text-ink">{{ 'access.price' | t: { n: (finalTotal() | number) ?? '' } }}</span>
             </div>
             @if (method() === 'online') {
               <button type="submit" form="billing" class="btn btn-primary btn-lg w-full" [disabled]="busy()">
@@ -210,7 +226,7 @@ type Method = 'online' | 'manual';
                 }
               </button>
             } @else {
-              <a [routerLink]="['/checkout', it.kind, it.id, 'manual']" class="btn btn-primary btn-lg w-full">
+              <a [routerLink]="['/checkout', it.kind, it.id, 'manual']" [queryParams]="appliedDiscount() ? { promo: appliedDiscount()!.code } : null" class="btn btn-primary btn-lg w-full">
                 {{ 'pay.manual.cta' | t }} <lucide-icon name="arrow-right" [size]="16" class="flip-rtl" />
               </a>
             }
@@ -230,6 +246,7 @@ export class CheckoutPage {
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(LanguageService);
   private readonly commerce = inject(CommerceService);
+  private readonly discounts = inject(DiscountCodeService);
   private readonly router = inject(Router);
 
   protected readonly brands = ['Visa', 'Mastercard', 'Meeza', 'Wallets'];
@@ -237,7 +254,8 @@ export class CheckoutPage {
   protected readonly busy = signal(false);
   protected readonly submitted = signal(false);
   protected readonly promo = signal('');
-  protected readonly promoMsg = signal(false);
+  protected readonly promoError = signal<string | null>(null);
+  protected readonly appliedDiscount = signal<{ code: string; discountEgp: number } | null>(null);
 
   protected readonly settings = toSignal(this.commerce.getSettings());
   protected readonly item = toSignal(
@@ -246,6 +264,11 @@ export class CheckoutPage {
     ),
   );
   protected readonly owned = computed(() => this.commerce.purchase(this.kind(), this.id()));
+  protected readonly finalTotal = computed(() => {
+    const base = this.item()?.priceEgp ?? 0;
+    const disc = this.appliedDiscount()?.discountEgp ?? 0;
+    return Math.max(0, base - disc);
+  });
 
   protected readonly backLink = computed(() => (this.kind() === 'live' ? '/live' : '/lectures'));
   protected readonly itemLink = computed(() => (this.kind() === 'live' ? ['/live', this.id()] : ['/lectures']));
@@ -266,7 +289,21 @@ export class CheckoutPage {
   }
 
   protected applyPromo(): void {
-    this.promoMsg.set(!!this.promo().trim());
+    const base = this.item()?.priceEgp ?? 0;
+    const res = this.discounts.validateCode(this.promo(), base);
+    if (!res.valid || !res.codeObj) {
+      this.appliedDiscount.set(null);
+      this.promoError.set(this.i18n.lang() === 'ar' ? (res.errorAr || 'كود غير صالح') : (res.errorEn || 'Invalid code'));
+      return;
+    }
+    this.promoError.set(null);
+    this.appliedDiscount.set({ code: res.codeObj.code, discountEgp: res.discountEgp });
+  }
+
+  protected clearPromo(): void {
+    this.promo.set('');
+    this.promoError.set(null);
+    this.appliedDiscount.set(null);
   }
 
   protected pay(): void {
@@ -276,6 +313,10 @@ export class CheckoutPage {
       return;
     }
     this.busy.set(true);
+    const promoCode = this.appliedDiscount()?.code;
+    if (promoCode) {
+      this.discounts.recordUse(promoCode);
+    }
     this.commerce.startOnlinePayment(this.kind(), this.id()).subscribe(({ reference, redirectUrl }) => {
       if (redirectUrl) {
         window.location.href = redirectUrl;
@@ -283,7 +324,7 @@ export class CheckoutPage {
       }
       // No provider yet: simulate the provider redirecting back to us.
       this.router.navigate(['/checkout/result'], {
-        queryParams: { status: 'processing', kind: this.kind(), id: this.id(), ref: reference },
+        queryParams: { status: 'processing', kind: this.kind(), id: this.id(), ref: reference, ...(promoCode ? { promo: promoCode } : {}) },
       });
     });
   }

@@ -276,6 +276,7 @@ export class HeaderComponent {
     { path: '/announcements', key: 'nav.announcements' },
     { path: '/live', key: 'nav.live' },
     { path: '/quizzes', key: 'nav.quizzes' },
+    { path: '/calendar', key: 'nav.calendar' },
     { path: '/progress', key: 'nav.progress' },
   ];
 

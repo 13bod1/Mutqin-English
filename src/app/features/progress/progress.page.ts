@@ -12,7 +12,10 @@ import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { GuardianContact } from '../../core/models/sprint3';
 import { BadgeIcon, SkillKey, SkillLevel } from '../../core/models/progress';
 import { GuardianReportService } from '../../core/services/guardian-report.service';
+import { CertificateAward, CertificateService } from '../../core/services/certificate.service';
+import { MistakeNotebookService } from '../../core/services/mistake-notebook.service';
 import { PwaNotificationService } from '../../core/services/pwa-notification.service';
+import { StudyCalendarService } from '../../core/services/study-calendar.service';
 import { AvatarComponent } from '../../shared/ui/avatar.component';
 import { CtaBannerComponent } from '../../shared/ui/cta-banner.component';
 import { ProgressRingComponent } from '../../shared/ui/progress-ring.component';
@@ -42,6 +45,22 @@ export class ProgressPage {
   protected readonly auth = inject(AuthService);
   protected readonly pwa = inject(PwaNotificationService);
   protected readonly guardianService = inject(GuardianReportService);
+  protected readonly certificatesService = inject(CertificateService);
+  protected readonly studyCalendar = inject(StudyCalendarService);
+  protected readonly mistakeNotebook = inject(MistakeNotebookService);
+
+  protected readonly sharedCertId = signal<string | null>(null);
+
+  protected readonly certificates = computed<CertificateAward[]>(() => {
+    const s = this.summary();
+    const p = this.profile();
+    if (!s || !p) return [];
+    return this.certificatesService.evaluateAwards(s, this.i18n.pick(p.fullName));
+  });
+
+  protected readonly upcomingSchedule = computed(() =>
+    this.studyCalendar.events().filter((e) => !e.completed).slice(0, 3)
+  );
 
   protected readonly profile = toSignal(this.progress.getProfile());
   protected readonly summary = toSignal(this.progress.getSummary());
@@ -109,6 +128,21 @@ export class ProgressPage {
     if (!r) return '';
     return this.i18n.t('progress.cta.text', { xp: r.gap, name: this.i18n.pick(r.entry.name), rank: r.entry.rank });
   });
+
+  protected downloadCertificate(award: CertificateAward): void {
+    const p = this.profile();
+    const name = p ? p.fullName.en : (this.auth.user()?.fullName || 'Student');
+    const stage = p ? p.stage.en : 'Secondary Grade 3';
+    this.certificatesService.downloadPdf(award, name, stage);
+  }
+
+  protected async shareCertificate(award: CertificateAward): Promise<void> {
+    const p = this.profile();
+    const name = p ? p.fullName.en : (this.auth.user()?.fullName || 'Student');
+    await this.certificatesService.shareCertificate(award, name);
+    this.sharedCertId.set(award.id);
+    setTimeout(() => this.sharedCertId.set(null), 2500);
+  }
 
   async requestNotifications(): Promise<void> {
     const user = this.auth.user();

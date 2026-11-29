@@ -95,6 +95,112 @@
   }
 </section>
 
+<!-- Mistake Notebook & Revision Quizzes (PBI-25) -->
+<section id="mistakes" class="container-page scroll-mt-24 py-14 md:py-16">
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <span class="pill bg-danger-soft text-danger">
+        <lucide-icon name="flag" [size]="13" />
+        {{ i18n.lang() === 'ar' ? 'دفتر الأخطاء الذكي' : 'Smart Mistake Notebook' }}
+      </span>
+      <h2 class="mt-3 font-display text-2xl font-bold text-ink md:text-3xl">
+        {{ i18n.lang() === 'ar' ? 'راجع أخطاءك وتدرّب عليها' : 'Review Your Wrong Answers & Revise' }}
+      </h2>
+      <p class="mt-1.5 max-w-2xl text-sm text-ink-body">
+        {{
+          i18n.lang() === 'ar'
+            ? 'كل سؤال تخطئ فيه في أي اختبار يُحفظ هنا تلقائيًا مع الشرح وفخ الترجمة العربية. ابدأ اختبار مراجعة لإتقانها.'
+            : 'Every question you miss in any quiz is automatically saved here with explanations and Arabic trap tips. Start a revision quiz to master them.'
+        }}
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      @if (mistakes.activeMistakes().length > 0) {
+        <button type="button" (click)="startRevisionQuiz(false)" class="btn btn-primary">
+          <lucide-icon name="rotate-ccw" [size]="15" />
+          {{ i18n.lang() === 'ar' ? 'بدء اختبار المراجعة (' + mistakes.activeMistakes().length + ')' : 'Start Revision Quiz (' + mistakes.activeMistakes().length + ')' }}
+        </button>
+      }
+      @if (mistakes.masteredMistakes().length > 0) {
+        <button type="button" (click)="showMasteredMistakes.set(!showMasteredMistakes())" class="btn btn-soft btn-sm">
+          {{ showMasteredMistakes()
+            ? (i18n.lang() === 'ar' ? 'إخفاء المتقنة' : 'Hide Mastered')
+            : (i18n.lang() === 'ar' ? 'عرض المتقنة (' + mistakes.masteredMistakes().length + ')' : 'Show Mastered (' + mistakes.masteredMistakes().length + ')')
+          }}
+        </button>
+      }
+    </div>
+  </div>
+
+  @if (mistakes.allMistakes().length === 0) {
+    <div class="card mt-8 flex flex-col items-center justify-center p-10 text-center">
+      <span class="grid h-14 w-14 place-items-center rounded-full bg-success-soft text-success">
+        <lucide-icon name="badge-check" [size]="28" />
+      </span>
+      <h3 class="mt-4 font-display text-lg font-bold text-ink">
+        {{ i18n.lang() === 'ar' ? 'دفتر الأخطاء نظيف حتى الآن!' : 'Your Mistake Notebook is Clear!' }}
+      </h3>
+      <p class="mt-1 max-w-md text-sm text-ink-body">
+        {{
+          i18n.lang() === 'ar'
+            ? 'حل أي اختبار بالأعلى، وأي سؤال تخطئ فيه سيظهر هنا تلقائيًا مع اختبار مراجعة مخصص.'
+            : 'Complete any quiz above — any missed questions will appear here automatically with a custom revision quiz.'
+        }}
+      </p>
+    </div>
+  } @else {
+    <div class="mt-8 grid gap-4 md:grid-cols-2">
+      @for (m of (showMasteredMistakes() ? mistakes.allMistakes() : mistakes.activeMistakes()); track m.questionId) {
+        <article class="card flex flex-col justify-between p-5 border-s-4" [class]="m.mastered ? 'border-s-success bg-success-soft/20' : 'border-s-danger'">
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="tag" [class]="m.mastered ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'">
+                {{ m.mastered
+                  ? (i18n.lang() === 'ar' ? 'تم الإتقان' : 'Mastered')
+                  : (i18n.lang() === 'ar' ? 'أخطأت ' + m.wrongCount + '×' : 'Missed ' + m.wrongCount + '×')
+                }}
+              </span>
+              <span class="text-xs text-ink-muted">{{ m.moduleTitle | loc }} · {{ m.lastMissedAt | date: 'shortDate' }}</span>
+            </div>
+
+            <h3 class="mt-3 font-display text-sm font-bold text-ink">{{ m.question.ruleTitle | loc }}</h3>
+            <p class="mt-2 rounded-card bg-surface-warm p-3 text-sm leading-relaxed text-ink" dir="ltr" lang="en">
+              {{ m.question.before }}<strong class="text-success underline decoration-success/40 underline-offset-4">{{ m.question.options[m.question.correctIndex] }}</strong>{{ m.question.after }}
+            </p>
+            @if (m.lastWrongIndex !== null && m.question.options[m.lastWrongIndex]) {
+              <p class="mt-2 text-xs text-danger">
+                {{ i18n.lang() === 'ar' ? 'إجابتك السابقة:' : 'Your previous answer:' }}
+                <span class="font-semibold line-through" dir="ltr">{{ m.question.options[m.lastWrongIndex] }}</span>
+              </p>
+            }
+            <p class="mt-2.5 text-xs leading-relaxed text-ink-body">{{ m.question.explanation | loc }}</p>
+            @if (m.question.arabicTip) {
+              <p class="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+                <strong>{{ i18n.lang() === 'ar' ? 'تنبيه:' : 'Tip:' }}</strong> {{ m.question.arabicTip | loc }}
+              </p>
+            }
+          </div>
+
+          <div class="mt-4 flex items-center justify-between gap-2 border-t border-line/60 pt-3">
+            <button type="button" (click)="mistakes.setMastered(m.questionId, !m.mastered)" class="btn btn-soft btn-sm text-xs">
+              <lucide-icon [name]="m.mastered ? 'rotate-ccw' : 'check'" [size]="13" />
+              {{ m.mastered
+                ? (i18n.lang() === 'ar' ? 'إعادة للمراجعة' : 'Need Review')
+                : (i18n.lang() === 'ar' ? 'تحديد كمتقن' : 'Mark Mastered')
+              }}
+            </button>
+            <button type="button" (click)="mistakes.remove(m.questionId)" class="btn btn-ghost btn-sm text-danger text-xs">
+              <lucide-icon name="trash-2" [size]="13" />
+              {{ i18n.lang() === 'ar' ? 'حذف' : 'Remove' }}
+            </button>
+          </div>
+        </article>
+      }
+    </div>
+  }
+</section>
+
 <app-cta-banner icon="sparkles" [title]="'quizzes.cta.title' | t" [text]="'quizzes.cta.text' | t">
   <a routerLink="/signup" class="btn btn-light btn-lg">{{ 'common.startNow' | t }}</a>
 </app-cta-banner>

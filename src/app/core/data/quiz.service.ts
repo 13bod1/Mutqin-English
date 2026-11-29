@@ -4,6 +4,7 @@ import { environment } from '../../../environments/environment';
 import { QUIZ_MODULES_MOCK, QUIZ_QUESTIONS_MOCK } from '../mock/quizzes.mock';
 import { QuizModule, QuizQuestion, QuizResult } from '../models/quiz';
 import { SupabaseService } from '../supabase/supabase.service';
+import { MistakeNotebookService } from '../services/mistake-notebook.service';
 import { ProgressService } from './progress.service';
 
 /** Detect PostgREST / Supabase auth and permission errors */
@@ -30,6 +31,7 @@ export function isAuthOrPermissionError(error: any): boolean {
 export class QuizService {
   private readonly supabase = inject(SupabaseService);
   private readonly progress = inject(ProgressService);
+  private readonly mistakes = inject(MistakeNotebookService);
 
   /** GET /api/quizzes */
   getModules(): Observable<QuizModule[]> {
@@ -119,6 +121,8 @@ export class QuizService {
     else if (percent >= 85) xpEarned += 50;    // High accuracy bonus
     else if (percent >= 70) xpEarned += 25;    // Passing bonus
     if (correct > 0) xpEarned += 25;           // Completion bonus
+
+    this.mistakes.recordQuizReview(module, review);
 
     this.progress.recordQuizResult(module.id, correct, questions.length, percent, xpEarned)
       .then(xp => {

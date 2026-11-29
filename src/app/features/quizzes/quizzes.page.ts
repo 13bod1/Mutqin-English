@@ -1,10 +1,13 @@
+import { DatePipe } from '@angular/common';
 import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { QuizService } from '../../core/data/quiz.service';
+import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { QuizCategory, QuizModule, QuizQuestion, QuizResult } from '../../core/models/quiz';
+import { MistakeNotebookService, REVISION_MODULE_ID } from '../../core/services/mistake-notebook.service';
 import { CtaBannerComponent } from '../../shared/ui/cta-banner.component';
 import { SectionHeaderComponent } from '../../shared/ui/section-header.component';
 import { QuizResultsComponent } from './quiz-results.component';
@@ -15,19 +18,23 @@ type CategoryFilter = 'all' | QuizCategory;
 @Component({
   selector: 'app-quizzes',
   imports: [
-    RouterLink, LucideAngularModule, TranslatePipe, LocalizePipe,
+    DatePipe, RouterLink, LucideAngularModule, TranslatePipe, LocalizePipe,
     CtaBannerComponent, SectionHeaderComponent, QuizRunnerComponent, QuizResultsComponent,
   ],
   templateUrl: './quizzes.page.html',
 })
 export class QuizzesPage {
   private readonly quizService = inject(QuizService);
+  protected readonly i18n = inject(LanguageService);
+  protected readonly mistakes = inject(MistakeNotebookService);
   private readonly practiceAnchor = viewChild<ElementRef<HTMLElement>>('practice');
   private readonly resultsAnchor = viewChild<ElementRef<HTMLElement>>('results');
 
   protected readonly modules = toSignal(this.quizService.getModules(), { initialValue: [] as QuizModule[] });
   protected readonly categories: CategoryFilter[] = ['all', 'grammar', 'vocabulary', 'phonetics', 'exam'];
   protected readonly category = signal<CategoryFilter>('all');
+  protected readonly showMasteredMistakes = signal(false);
+  protected readonly revisionModule = signal<QuizModule | null>(null);
 
   protected readonly visibleModules = computed(() => {
     const c = this.category();
@@ -35,7 +42,12 @@ export class QuizzesPage {
   });
 
   protected readonly activeModuleId = signal('past');
-  protected readonly activeModule = computed(() => this.modules().find((m) => m.id === this.activeModuleId()));
+  protected readonly activeModule = computed(() => {
+    if (this.activeModuleId() === REVISION_MODULE_ID && this.revisionModule()) {
+      return this.revisionModule()!;
+    }
+    return this.modules().find((m) => m.id === this.activeModuleId());
+  });
   protected readonly questions = signal<QuizQuestion[]>([]);
   protected readonly result = signal<QuizResult | null>(null);
 
@@ -50,8 +62,19 @@ export class QuizzesPage {
   }
 
   protected start(module: QuizModule): void {
+    this.revisionModule.set(null);
     this.activeModuleId.set(module.id);
     this.load(module.id, true);
+  }
+
+  protected startRevisionQuiz(includeMastered = false): void {
+    const built = this.mistakes.buildRevisionQuiz(includeMastered);
+    if (!built) return;
+    this.result.set(null);
+    this.revisionModule.set(built.module);
+    this.activeModuleId.set(built.module.id);
+    this.questions.set(built.questions);
+    setTimeout(() => this.practiceAnchor()?.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
   protected onSubmit(submission: QuizSubmission): void {
@@ -62,6 +85,10 @@ export class QuizzesPage {
   }
 
   protected retry(): void {
+    if (this.activeModuleId() === REVISION_MODULE_ID) {
+      this.startRevisionQuiz(this.showMasteredMistakes());
+      return;
+    }
     this.load(this.activeModuleId(), true);
   }
 

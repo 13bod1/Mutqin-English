@@ -11,10 +11,13 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { LucideAngularModule } from 'lucide-angular';
 import { AuthService } from '../../core/data/auth.service';
+import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { FeaturedLecture, Lecture, TranscriptItem } from '../../core/models/lecture';
+import { LectureBookmarkNote, LectureNotesService } from '../../core/services/lecture-notes.service';
 import { PdfNotesService } from '../../core/services/pdf-notes.service';
 import { SessionProtectionService } from '../../core/services/session-protection.service';
 
@@ -23,7 +26,7 @@ type PlayerTab = 'transcript' | 'notes' | 'playlist';
 
 @Component({
   selector: 'app-lecture-player',
-  imports: [LucideAngularModule, TranslatePipe, LocalizePipe],
+  imports: [FormsModule, LucideAngularModule, TranslatePipe, LocalizePipe],
   host: { class: 'block' },
   template: `
     <div class="card overflow-hidden shadow-lift border border-line/60 select-none" (contextmenu)="$event.preventDefault()">
@@ -37,6 +40,10 @@ type PlayerTab = 'transcript' | 'notes' | 'playlist';
           <p class="mt-1 text-sm text-ink-body">{{ lecture().subtitle | loc }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn btn-primary btn-sm" (click)="quickBookmark()">
+            <lucide-icon name="pin" [size]="14" />
+            {{ i18n.lang() === 'ar' ? 'إشارة مرجعية' : 'Bookmark' }} &#64; {{ format(currentTime()) }}
+          </button>
           <button type="button" class="btn btn-soft btn-sm" (click)="downloadNotes()"><lucide-icon name="download" [size]="14" />{{ 'lectures.player.downloadNotes' | t }}</button>
           <button type="button" (click)="toggleAudioMode()" [attr.aria-pressed]="audioMode()"
             class="btn btn-soft btn-sm" [class.!border-primary]="audioMode()" [class.!bg-surface-tint]="audioMode()">
@@ -170,6 +177,13 @@ type PlayerTab = 'transcript' | 'notes' | 'playlist';
               aria-valuemax="100"
             >
               <div class="h-full rounded-full bg-gold transition-all" [style.width.%]="percent()"></div>
+              @for (bm of lectureBookmarks(); track bm.id) {
+                <span
+                  class="absolute top-0 h-full w-1 bg-white shadow"
+                  [style.left.%]="bookmarkPercent(bm.timestampSec)"
+                  [title]="format(bm.timestampSec) + ' - ' + bm.text"
+                ></span>
+              }
             </div>
 
             <div class="mt-2.5 flex items-center justify-between gap-3 text-xs" dir="ltr">
@@ -285,9 +299,66 @@ type PlayerTab = 'transcript' | 'notes' | 'playlist';
             </div>
           }
 
-          <!-- TAB 2: STUDY NOTES & RESOURCES -->
+          <!-- TAB 2: STUDY NOTES, TIMESTAMPED BOOKMARKS & RESOURCES -->
           @if (activeTab() === 'notes') {
             <div class="flex flex-1 flex-col overflow-y-auto p-4 space-y-4 text-xs">
+              <!-- Add Timestamped Note / Bookmark -->
+              <div class="rounded-card bg-white/5 p-3 border border-white/10 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="font-display font-bold text-gold flex items-center gap-1.5">
+                    <lucide-icon name="pin" [size]="13" />
+                    {{ i18n.lang() === 'ar' ? 'إضافة ملاحظة عند' : 'Add Note at' }}
+                  </span>
+                  <span class="rounded bg-primary/30 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-gold tabular-nums">
+                    {{ format(currentTime()) }}
+                  </span>
+                </div>
+                <textarea
+                  rows="2"
+                  [(ngModel)]="noteDraft"
+                  class="w-full rounded-card border border-white/15 bg-black/40 p-2 text-xs text-white placeholder:text-white/40 focus:border-gold focus:outline-none"
+                  [placeholder]="i18n.lang() === 'ar' ? 'اكتب ملاحظتك عند هذه اللحظة...' : 'Write a note for this exact moment...'"
+                ></textarea>
+                <div class="flex gap-2">
+                  <button type="button" (click)="addTimestampNote('note')" class="flex-1 rounded-card bg-primary py-1.5 px-2.5 font-semibold text-white hover:bg-primary/90 transition flex items-center justify-center gap-1">
+                    <lucide-icon name="plus" [size]="13" />
+                    {{ i18n.lang() === 'ar' ? 'حفظ الملاحظة' : 'Save Note' }}
+                  </button>
+                  <button type="button" (click)="addTimestampNote('bookmark')" class="rounded-card bg-white/10 py-1.5 px-2.5 font-semibold text-gold hover:bg-white/20 transition flex items-center gap-1">
+                    <lucide-icon name="pin" [size]="13" />
+                    {{ i18n.lang() === 'ar' ? 'إشارة' : 'Bookmark' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Saved Timestamped Notes & Bookmarks -->
+              <div>
+                <p class="font-display font-bold text-white/60 uppercase tracking-wider mb-2">
+                  {{ i18n.lang() === 'ar' ? 'ملاحظاتي وإشاراتي' : 'My Bookmarks & Notes' }} ({{ lectureBookmarks().length }})
+                </p>
+                <div class="space-y-2">
+                  @for (bm of lectureBookmarks(); track bm.id) {
+                    <div class="rounded-card bg-white/5 p-2.5 border border-white/10 space-y-1.5">
+                      <div class="flex items-center justify-between gap-2">
+                        <button type="button" (click)="seekTo(bm.timestampSec)"
+                          class="inline-flex items-center gap-1 rounded bg-primary/25 px-2 py-0.5 font-mono text-[0.6875rem] font-bold text-gold hover:bg-primary hover:text-white transition tabular-nums">
+                          <lucide-icon [name]="bm.kind === 'bookmark' ? 'pin' : 'file-text'" [size]="11" />
+                          {{ format(bm.timestampSec) }}
+                        </button>
+                        <button type="button" (click)="deleteTimestampNote(bm.id)" class="text-white/40 hover:text-red-400 transition" title="Delete">
+                          <lucide-icon name="trash-2" [size]="13" />
+                        </button>
+                      </div>
+                      <p class="text-white/85 leading-relaxed">{{ bm.text }}</p>
+                    </div>
+                  } @empty {
+                    <p class="text-white/45 italic py-2">
+                      {{ i18n.lang() === 'ar' ? 'لا توجد ملاحظات محفوظة بعد. أضف أول إشارة مرجعية!' : 'No saved notes yet. Bookmark any key moment!' }}
+                    </p>
+                  }
+                </div>
+              </div>
+
               <div class="rounded-card bg-white/5 p-3.5 border border-white/10">
                 <p class="font-display font-bold text-sm text-gold mb-1.5">{{ 'lectures.player.note' | t }}</p>
                 <p class="leading-relaxed text-white/80">{{ lecture().note | loc }}</p>
@@ -382,9 +453,18 @@ export class LecturePlayerComponent implements OnInit {
   readonly lectureSelect = output<Lecture>();
 
   private readonly pdfNotes = inject(PdfNotesService);
+  private readonly lectureNotesService = inject(LectureNotesService);
+  protected readonly i18n = inject(LanguageService);
   private readonly protection = inject(SessionProtectionService);
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
+
+  protected noteDraft = '';
+  protected readonly notesTick = signal(0);
+  protected readonly lectureBookmarks = computed<LectureBookmarkNote[]>(() => {
+    this.notesTick();
+    return this.lectureNotesService.getForLecture(this.lecture().id || 'default');
+  });
 
   protected readonly videoRef = viewChild<ElementRef<HTMLVideoElement>>('videoRef');
 
@@ -676,6 +756,32 @@ export class LecturePlayerComponent implements OnInit {
     const m = Math.floor(sec / 60);
     const s = Math.floor(sec % 60);
     return `${m}:${s.toString().padStart(2, '0')}`;
+  }
+
+  protected quickBookmark(): void {
+    const label = this.i18n.lang() === 'ar'
+      ? `لحظة مهمة عند ${this.format(this.currentTime())}`
+      : `Key moment at ${this.format(this.currentTime())}`;
+    this.lectureNotesService.add(this.lecture().id || 'default', this.currentTime(), this.noteDraft.trim() || label, 'bookmark');
+    this.noteDraft = '';
+    this.notesTick.update((n) => n + 1);
+    this.activeTab.set('notes');
+  }
+
+  protected addTimestampNote(kind: 'note' | 'bookmark'): void {
+    this.lectureNotesService.add(this.lecture().id || 'default', this.currentTime(), this.noteDraft, kind);
+    this.noteDraft = '';
+    this.notesTick.update((n) => n + 1);
+  }
+
+  protected deleteTimestampNote(noteId: string): void {
+    this.lectureNotesService.remove(this.lecture().id || 'default', noteId);
+    this.notesTick.update((n) => n + 1);
+  }
+
+  protected bookmarkPercent(sec: number): number {
+    const d = this.duration() || this.lecture().durationSec || 1;
+    return Math.min(100, Math.max(0, (sec / d) * 100));
   }
 
   protected downloadNotes(): void {

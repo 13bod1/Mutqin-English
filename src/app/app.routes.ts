@@ -96,6 +96,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/progress/progress.page').then((m) => m.ProgressPage),
       },
       {
+        path: 'calendar',
+        title: 'titles.calendar',
+        loadComponent: () => import('./features/calendar/calendar.page').then((m) => m.CalendarPage),
+      },
+      {
         path: 'guardian/report/:token',
         title: 'guardian.title',
         loadComponent: () => import('./features/guardian/guardian-report.page').then((m) => m.GuardianReportPage),

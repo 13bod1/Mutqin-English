@@ -9,6 +9,7 @@ import { AuthService } from '../../core/data/auth.service';
 import { CommerceService, EG_PHONE, normalizePhone } from '../../core/data/commerce.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { ManualMethod, PurchasableKind } from '../../core/models/commerce';
+import { DiscountCodeService } from '../../core/services/discount-code.service';
 import { StatePanelComponent } from '../../shared/ui/state-panel.component';
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -40,7 +41,7 @@ const ALLOWED = /\.(jpe?g|png|pdf)$/i;
         <header class="mt-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <h1 class="font-display text-[1.75rem] font-bold leading-9 md:text-[2rem] md:leading-10">{{ 'pay.manual.pageTitle' | t }}</h1>
-            <p class="mt-2 max-w-2xl text-ink-body">{{ 'pay.manual.pageText' | t: { n: (it.priceEgp | number) ?? '' } }}</p>
+            <p class="mt-2 max-w-2xl text-ink-body">{{ 'pay.manual.pageText' | t: { n: (effectivePrice() | number) ?? '' } }}</p>
           </div>
           <span class="tag tone-warning self-start px-3 py-1 text-xs md:self-auto"><lucide-icon name="hourglass" [size]="13" /> {{ 'pay.manual.pending' | t }}</span>
         </header>
@@ -53,7 +54,7 @@ const ALLOWED = /\.(jpe?g|png|pdf)$/i;
                 <li class="flex gap-3">
                   <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary font-display text-xs font-bold text-white">{{ s }}</span>
                   <span>
-                    <span class="block font-display text-sm font-semibold text-ink">{{ 'pay.manual.step' + s + 'Title' | t: { n: (it.priceEgp | number) ?? '' } }}</span>
+                    <span class="block font-display text-sm font-semibold text-ink">{{ 'pay.manual.step' + s + 'Title' | t: { n: (effectivePrice() | number) ?? '' } }}</span>
                     <span class="block text-[0.8125rem] leading-5 text-ink-body">{{ 'pay.manual.step' + s + 'Text' | t }}</span>
                   </span>
                 </li>
@@ -64,7 +65,10 @@ const ALLOWED = /\.(jpe?g|png|pdf)$/i;
             </p>
             <div class="kv-box">
               <div class="kv"><span>{{ 'pay.item' | t }}</span><span>{{ it.title | loc }}</span></div>
-              <div class="kv"><span>{{ 'pay.summary.total' | t }}</span><span>{{ 'access.price' | t: { n: (it.priceEgp | number) ?? '' } }}</span></div>
+              @if (discountInfo().valid) {
+                <div class="kv text-success"><span>Promo ({{ promo() }})</span><span>-{{ 'access.price' | t: { n: (discountInfo().discountEgp | number) ?? '' } }}</span></div>
+              }
+              <div class="kv"><span>{{ 'pay.summary.total' | t }}</span><span>{{ 'access.price' | t: { n: (effectivePrice() | number) ?? '' } }}</span></div>
             </div>
           </aside>
 
@@ -163,9 +167,11 @@ const ALLOWED = /\.(jpe?g|png|pdf)$/i;
 export class ReceiptUploadPage {
   readonly kind = input.required<PurchasableKind>();
   readonly id = input.required<string>();
+  readonly promo = input<string>('');
 
   protected readonly auth = inject(AuthService);
   private readonly commerce = inject(CommerceService);
+  private readonly discounts = inject(DiscountCodeService);
   private readonly router = inject(Router);
 
   protected readonly settings = toSignal(this.commerce.getSettings());
@@ -173,6 +179,12 @@ export class ReceiptUploadPage {
     toObservable(computed(() => [this.kind(), this.id()] as const)).pipe(
       switchMap(([k, id]) => this.commerce.getPurchasable(k, id)),
     ),
+  );
+  protected readonly discountInfo = computed(() =>
+    this.discounts.validateCode(this.promo() || '', this.item()?.priceEgp ?? 0)
+  );
+  protected readonly effectivePrice = computed(() =>
+    this.discountInfo().valid ? this.discountInfo().finalPriceEgp : (this.item()?.priceEgp ?? 0)
   );
   protected readonly accounts = computed(() => {
     const s = this.settings();

@@ -9,9 +9,10 @@ import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { AdminPayment, PaymentRowStatus } from '../../core/models/admin';
 import { RefundRecord, RefundStatus } from '../../core/models/sprint3';
 import { PaymentReconciliationService } from '../../core/services/payment-reconciliation.service';
+import { DiscountCodeService, DiscountType } from '../../core/services/discount-code.service';
 import { AdminHeaderComponent, DrawerComponent, InitialsComponent, StatComponent } from './admin-ui';
 
-type Tab = 'review' | 'all' | 'reconciliation';
+type Tab = 'review' | 'all' | 'reconciliation' | 'discounts';
 
 const TONE: Record<PaymentRowStatus, string> = {
   pending: 'tone-warning',
@@ -128,6 +129,16 @@ const METHOD_ICON: Record<string, string> = {
             <lucide-icon name="scale" [size]="14" class="me-1 inline" />
             {{ 'reconciliation.title' | t }}
           </button>
+          <button
+            type="button"
+            role="tab"
+            [class.seg-on]="tab() === 'discounts'"
+            [attr.aria-selected]="tab() === 'discounts'"
+            (click)="tab.set('discounts')"
+          >
+            <lucide-icon name="tag" [size]="14" class="me-1 inline" />
+            {{ i18n.lang() === 'ar' ? 'أكواد الخصم (' + discountService.codes().length + ')' : 'Discount Codes (' + discountService.codes().length + ')' }}
+          </button>
         </div>
 
         <label class="relative md:w-80">
@@ -144,7 +155,7 @@ const METHOD_ICON: Record<string, string> = {
       </div>
 
       <!-- Tab 1 & 2: Payments Review / All -->
-      @if (tab() !== 'reconciliation') {
+      @if (tab() === 'review' || tab() === 'all') {
         <div class="table-wrap">
           <table class="table">
             <thead>
@@ -242,6 +253,108 @@ const METHOD_ICON: Record<string, string> = {
               }
             </tbody>
           </table>
+        </div>
+      } @else if (tab() === 'discounts') {
+        <div class="space-y-6">
+          <!-- Create New Discount Code -->
+          <form (ngSubmit)="createDiscountCode()" class="card p-5 sm:p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="font-display text-base font-bold text-ink">
+                  {{ i18n.lang() === 'ar' ? 'إنشاء كود خصم جديد' : 'Create New Discount Code' }}
+                </h2>
+                <p class="text-xs text-ink-muted">
+                  {{ i18n.lang() === 'ar' ? 'يعمل تلقائيًا في صفحة الدفع للطلاب' : 'Automatically validated and applied at student checkout' }}
+                </p>
+              </div>
+              <span class="tag tone-brand">{{ discountService.codes().length }} {{ i18n.lang() === 'ar' ? 'كود' : 'Codes' }}</span>
+            </div>
+
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <label class="block">
+                <span class="field-label">{{ i18n.lang() === 'ar' ? 'الكود' : 'Code' }}</span>
+                <input class="input input-plain uppercase" [(ngModel)]="newCode" name="newCode" placeholder="SPRING30" required />
+              </label>
+              <label class="block">
+                <span class="field-label">{{ i18n.lang() === 'ar' ? 'النوع' : 'Type' }}</span>
+                <select class="input input-plain" [(ngModel)]="newDiscountType" name="newDiscountType">
+                  <option value="percent">{{ i18n.lang() === 'ar' ? 'نسبة مئوية (%)' : 'Percentage (%)' }}</option>
+                  <option value="fixed">{{ i18n.lang() === 'ar' ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)' }}</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="field-label">{{ i18n.lang() === 'ar' ? 'القيمة' : 'Value' }}</span>
+                <input type="number" min="1" class="input input-plain" [(ngModel)]="newDiscountValue" name="newDiscountValue" required />
+              </label>
+              <label class="block">
+                <span class="field-label">{{ i18n.lang() === 'ar' ? 'حد الاستخدام (اختياري)' : 'Max Uses (Optional)' }}</span>
+                <input type="number" min="1" class="input input-plain" [(ngModel)]="newMaxUses" name="newMaxUses" placeholder="100" />
+              </label>
+              <label class="block">
+                <span class="field-label">{{ i18n.lang() === 'ar' ? 'تاريخ الانتهاء (اختياري)' : 'Expires On (Optional)' }}</span>
+                <input type="date" class="input input-plain" [(ngModel)]="newExpiresAt" name="newExpiresAt" />
+              </label>
+            </div>
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <input class="input input-plain flex-1" [(ngModel)]="newDiscountDesc" name="newDiscountDesc"
+                [placeholder]="i18n.lang() === 'ar' ? 'وصف العرض (اختياري)' : 'Offer description (optional)'" />
+              <button type="submit" class="btn btn-primary shrink-0">
+                <lucide-icon name="plus" [size]="15" />
+                {{ i18n.lang() === 'ar' ? 'إضافة الكود' : 'Add Discount Code' }}
+              </button>
+            </div>
+            @if (discountFeedback()) {
+              <p class="text-xs font-semibold text-primary">{{ discountFeedback() }}</p>
+            }
+          </form>
+
+          <!-- Discount Codes Table -->
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>{{ i18n.lang() === 'ar' ? 'الكود' : 'Code' }}</th>
+                  <th>{{ i18n.lang() === 'ar' ? 'الخصم' : 'Discount' }}</th>
+                  <th>{{ i18n.lang() === 'ar' ? 'الاستخدام' : 'Usage' }}</th>
+                  <th>{{ i18n.lang() === 'ar' ? 'الصلاحية' : 'Expiry' }}</th>
+                  <th>{{ i18n.lang() === 'ar' ? 'الحالة' : 'Status' }}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (dc of discountService.codes(); track dc.id) {
+                  <tr>
+                    <td>
+                      <p class="font-mono font-bold text-ink">{{ dc.code }}</p>
+                      @if (dc.description) { <p class="text-xs text-ink-muted">{{ dc.description }}</p> }
+                    </td>
+                    <td class="font-display font-bold text-primary">
+                      {{ dc.type === 'percent' ? dc.value + '%' : dc.value + ' EGP' }}
+                    </td>
+                    <td class="tabular-nums text-sm">
+                      {{ dc.usedCount }}{{ dc.maxUses ? ' / ' + dc.maxUses : '' }}
+                    </td>
+                    <td class="text-xs text-ink-muted">{{ dc.expiresAt || 'No expiry' }}</td>
+                    <td>
+                      <span class="tag" [class]="dc.active ? 'tone-success' : 'tone-neutral'">
+                        {{ dc.active ? (i18n.lang() === 'ar' ? 'نشط' : 'Active') : (i18n.lang() === 'ar' ? 'متوقف' : 'Paused') }}
+                      </span>
+                    </td>
+                    <td>
+                      <div class="flex justify-end gap-2">
+                        <button type="button" (click)="discountService.toggleActive(dc.id)" class="btn btn-soft btn-sm text-xs">
+                          {{ dc.active ? (i18n.lang() === 'ar' ? 'إيقاف' : 'Pause') : (i18n.lang() === 'ar' ? 'تفعيل' : 'Activate') }}
+                        </button>
+                        <button type="button" (click)="discountService.deleteCode(dc.id)" class="btn btn-ghost btn-sm text-danger">
+                          <lucide-icon name="trash-2" [size]="14" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
         </div>
       } @else {
         <!-- Tab 3: Payment Reconciliation & Gateway Mismatches -->
@@ -478,6 +591,35 @@ export class AdminPaymentsPage {
   protected readonly admin = inject(AdminService);
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(LanguageService);
+  protected readonly discountService = inject(DiscountCodeService);
+
+  protected newCode = '';
+  protected newDiscountType: DiscountType = 'percent';
+  protected newDiscountValue = 20;
+  protected newMaxUses: number | undefined;
+  protected newExpiresAt = '';
+  protected newDiscountDesc = '';
+  protected readonly discountFeedback = signal<string | null>(null);
+
+  protected createDiscountCode(): void {
+    const created = this.discountService.addCode({
+      code: this.newCode,
+      type: this.newDiscountType,
+      value: Number(this.newDiscountValue) || 0,
+      maxUses: this.newMaxUses ? Number(this.newMaxUses) : undefined,
+      expiresAt: this.newExpiresAt || undefined,
+      description: this.newDiscountDesc,
+    });
+    if (!created) {
+      this.discountFeedback.set(this.i18n.lang() === 'ar' ? 'كود مكرر أو غير صالح.' : 'Duplicate or invalid discount code.');
+      return;
+    }
+    this.discountFeedback.set(this.i18n.lang() === 'ar' ? `تم إنشاء الكود ${created.code} بنجاح!` : `Created code ${created.code}!`);
+    this.newCode = '';
+    this.newDiscountDesc = '';
+    this.newMaxUses = undefined;
+    this.newExpiresAt = '';
+  }
   protected readonly reconciliation = inject(PaymentReconciliationService);
 
   protected readonly tot = this.admin.totals;
