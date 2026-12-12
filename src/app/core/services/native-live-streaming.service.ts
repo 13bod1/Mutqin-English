@@ -174,8 +174,14 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 };
+
+interface PeerSlot {
+  pc: RTCPeerConnection;
+  pendingIce: RTCIceCandidateInit[];
+}
 
 @Injectable({
   providedIn: 'root',
@@ -195,6 +201,7 @@ export class NativeLiveStreamingService {
   readonly remoteStream = signal<MediaStream | null>(null);
   readonly captureStatus = signal<'idle' | 'starting' | 'active' | 'error'>('idle');
   readonly captureError = signal<string | null>(null);
+  readonly activeResolution = signal<string>('1280×720');
   readonly audioLevel = signal<number>(0);
   readonly rtcState = signal<'idle' | 'waiting' | 'connecting' | 'live' | 'error'>('idle');
   readonly activeViewers = signal<number>(0);
@@ -224,8 +231,11 @@ export class NativeLiveStreamingService {
     return cfgUrl || 'https://www.youtube.com/embed/live_stream?channel=adelmostafa';
   });
 
-  private peers = new Map<string, RTCPeerConnection>();
+  private activeSessionId: string | null = null;
+  private peers = new Map<string, PeerSlot>();
   private viewerPeer: RTCPeerConnection | null = null;
+  private viewerPendingIce: RTCIceCandidateInit[] = [];
+  private viewerRetryTimer: any = null;
   private viewerId = 'vw_' + Math.random().toString(36).slice(2, 9);
   private rtcSupabaseChannel: any = null;
   private rtcBroadcastChannel: BroadcastChannel | null = null;
@@ -297,8 +307,10 @@ export class NativeLiveStreamingService {
       this.devices.set(mapped);
 
       const obsCam = mapped.find((d) => d.kind === 'videoinput' && d.isObs);
-      if (!this.selectedVideoDeviceId()) {
-        this.selectedVideoDeviceId.set(obsCam?.deviceId || mapped.find((d) => d.kind === 'videoinput')?.deviceId || '');
+      if (obsCam && (!this.selectedVideoDeviceId() || !mapped.some((d) => d.deviceId === this.selectedVideoDeviceId()))) {
+        this.selectedVideoDeviceId.set(obsCam.deviceId);
+      } else if (!this.selectedVideoDeviceId()) {
+        this.selectedVideoDeviceId.set(mapped.find((d) => d.kind === 'videoinput')?.deviceId || '');
       }
       if (!this.selectedAudioDeviceId()) {
         this.selectedAudioDeviceId.set(mapped.find((d) => d.kind === 'audioinput')?.deviceId || '');
@@ -309,54 +321,77 @@ export class NativeLiveStreamingService {
     }
   }
 
+  /** Capture live video & audio from OBS Virtual Camera (auto-falls back to video-only if no mic is connected). */
   async startCameraPreview(videoDeviceId?: string, audioDeviceId?: string): Promise<boolean> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       this.captureStatus.set('error');
-      this.captureError.set('Camera API is unavailable in this browser context.');
+      this.captureError.set('Camera API is unavailable in this browser.');
       return false;
     }
 
     this.captureStatus.set('starting');
     this.captureError.set(null);
 
+    const vId = videoDeviceId ?? this.selectedVideoDeviceId();
+    const aId = audioDeviceId ?? this.selectedAudioDeviceId();
+    if (vId) this.selectedVideoDeviceId.set(vId);
+    if (aId) this.selectedAudioDeviceId.set(aId);
+
+    const videoConstraints: MediaTrackConstraints = vId
+      ? { deviceId: { exact: vId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+      : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+
+    let stream: MediaStream | null = null;
     try {
-      const vId = videoDeviceId ?? this.selectedVideoDeviceId();
-      const aId = audioDeviceId ?? this.selectedAudioDeviceId();
-
-      if (vId) this.selectedVideoDeviceId.set(vId);
-      if (aId) this.selectedAudioDeviceId.set(aId);
-
-      const constraints: MediaStreamConstraints = {
-        video: vId
-          ? { deviceId: { exact: vId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
-          : { width: { ideal: 1280 }, height: { ideal: 720 } },
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
         audio: aId ? { deviceId: { exact: aId }, echoCancellation: true, noiseSuppression: true } : true,
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      this.stopLocalTracksOnly();
-      this.localStream.set(stream);
-      this.captureStatus.set('active');
-      this.cameraOff.set(false);
-      this.screenSharing.set(false);
-
-      stream.getAudioTracks().forEach((t) => (t.enabled = !this.micMuted()));
-      this.replaceTracksOnActivePeers(stream);
-      this.startAudioMeter(stream);
-      await this.refreshDevices();
-      return true;
-    } catch (err: any) {
-      this.captureStatus.set('error');
-      this.captureError.set(
-        err?.name === 'NotAllowedError'
-          ? 'Camera/Mic permission denied. Allow permission in your browser to preview OBS Virtual Camera.'
-          : err?.message || 'Could not access OBS Virtual Camera or Webcam.'
-      );
-      return false;
+      });
+    } catch (firstErr: any) {
+      // Retry video-only if mic is absent or constrained, before failing
+      if (firstErr?.name !== 'NotAllowedError') {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          } catch (finalErr: any) {
+            this.captureStatus.set('error');
+            this.captureError.set(finalErr?.message || 'Could not start OBS Virtual Camera.');
+            return false;
+          }
+        }
+      } else {
+        this.captureStatus.set('error');
+        this.captureError.set(
+          'Browser permission denied. Allow Camera/Microphone access so OBS Virtual Camera can stream.'
+        );
+        return false;
+      }
     }
+
+    if (!stream) return false;
+
+    this.stopLocalTracksOnly();
+    this.localStream.set(stream);
+    this.captureStatus.set('active');
+    this.cameraOff.set(false);
+    this.screenSharing.set(false);
+
+    const settings = stream.getVideoTracks()[0]?.getSettings?.();
+    if (settings?.width && settings?.height) {
+      this.activeResolution.set(`${settings.width}×${settings.height}`);
+    }
+
+    stream.getAudioTracks().forEach((t) => (t.enabled = !this.micMuted()));
+    await this.syncStreamToActivePeers(stream);
+    this.startAudioMeter(stream);
+    await this.refreshDevices();
+    return true;
   }
 
   async startBroadcast(sessionId: string): Promise<boolean> {
+    this.activeSessionId = sessionId;
     this.isBroadcasting.set(true);
     this.isRecording.set(true);
     this.recordedChunks = [];
@@ -389,6 +424,7 @@ export class NativeLiveStreamingService {
     sessionId: string,
     lectureTitle = 'Recorded Live Stream: Mr. Adel Mostafa'
   ): { lectureId: string; lecture: Partial<Lecture> } {
+    this.activeSessionId = null;
     this.isBroadcasting.set(false);
     this.isRecording.set(false);
 
@@ -448,12 +484,14 @@ export class NativeLiveStreamingService {
     return { lectureId: generatedLectureId, lecture: lectureArchive };
   }
 
+  /** Connect student viewer to receive live WebRTC video/audio from OBS Virtual Camera in Studio. */
   connectViewer(sessionId: string): void {
     if (typeof window === 'undefined' || (window as any).__karma__) return;
     if (typeof RTCPeerConnection === 'undefined') return;
 
     this.disconnectViewer();
     this.rtcState.set('connecting');
+    this.viewerPendingIce = [];
 
     const channelName = `mutqin-live-rtc-${sessionId}`;
     const sendSignal = (payload: any) => {
@@ -470,18 +508,17 @@ export class NativeLiveStreamingService {
 
       if (msg.type === 'broadcaster-ready') {
         sendSignal({ type: 'viewer-join', viewerId: this.viewerId });
-      } else if (msg.type === 'rtc-offer' && msg.viewerId === this.viewerId) {
+      } else if (msg.type === 'rtc-offer' && msg.viewerId === this.viewerId && msg.sdp) {
         try {
           if (this.viewerPeer) this.viewerPeer.close();
           const pc = new RTCPeerConnection(ICE_SERVERS);
           this.viewerPeer = pc;
+          this.viewerPendingIce = [];
 
           pc.ontrack = (ev) => {
-            const incoming = ev.streams?.[0];
-            if (incoming) {
-              this.remoteStream.set(incoming);
-              this.rtcState.set('live');
-            }
+            const incoming = ev.streams?.[0] || new MediaStream([ev.track]);
+            this.remoteStream.set(incoming);
+            this.rtcState.set('live');
           };
 
           pc.onicecandidate = (ev) => {
@@ -503,6 +540,11 @@ export class NativeLiveStreamingService {
           };
 
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          for (const c of this.viewerPendingIce) {
+            await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+          this.viewerPendingIce = [];
+
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           sendSignal({
@@ -513,10 +555,12 @@ export class NativeLiveStreamingService {
         } catch {
           this.rtcState.set('error');
         }
-      } else if (msg.type === 'rtc-ice' && msg.from === 'broadcaster' && msg.viewerId === this.viewerId) {
-        try {
-          await this.viewerPeer?.addIceCandidate(new RTCIceCandidate(msg.candidate));
-        } catch {}
+      } else if (msg.type === 'rtc-ice' && msg.from === 'broadcaster' && msg.viewerId === this.viewerId && msg.candidate) {
+        if (this.viewerPeer && this.viewerPeer.remoteDescription) {
+          await this.viewerPeer.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+        } else {
+          this.viewerPendingIce.push(msg.candidate);
+        }
       } else if (msg.type === 'broadcaster-ended') {
         this.remoteStream.set(null);
         this.rtcState.set('idle');
@@ -542,13 +586,25 @@ export class NativeLiveStreamingService {
     }
 
     sendSignal({ type: 'viewer-join', viewerId: this.viewerId });
+
+    // Retry viewer-join periodically while waiting for broadcaster stream so join-order never matters
+    this.viewerRetryTimer = setInterval(() => {
+      if (!this.remoteStream() && this.rtcState() !== 'live') {
+        sendSignal({ type: 'viewer-join', viewerId: this.viewerId });
+      }
+    }, 3500);
   }
 
   disconnectViewer(): void {
+    if (this.viewerRetryTimer) {
+      clearInterval(this.viewerRetryTimer);
+      this.viewerRetryTimer = null;
+    }
     try {
       this.viewerPeer?.close();
     } catch {}
     this.viewerPeer = null;
+    this.viewerPendingIce = [];
     this.remoteStream.set(null);
     this.rtcState.set('idle');
     try {
@@ -630,7 +686,7 @@ export class NativeLiveStreamingService {
         this.localStream.set(combined);
         this.captureStatus.set('active');
         this.screenSharing.set(true);
-        this.replaceTracksOnActivePeers(combined);
+        await this.syncStreamToActivePeers(combined);
         return true;
       } catch {
         this.screenSharing.set(false);
@@ -643,6 +699,15 @@ export class NativeLiveStreamingService {
     }
   }
 
+  private broadcastRtcSignal(payload: any): void {
+    try {
+      this.rtcBroadcastChannel?.postMessage(payload);
+    } catch {}
+    try {
+      this.rtcSupabaseChannel?.send({ type: 'broadcast', event: 'rtc-signal', payload });
+    } catch {}
+  }
+
   private setupBroadcasterSignaling(sessionId: string): void {
     if (typeof window === 'undefined' || (window as any).__karma__) return;
     if (typeof RTCPeerConnection === 'undefined') return;
@@ -650,63 +715,66 @@ export class NativeLiveStreamingService {
     this.teardownBroadcasterSignaling();
     const channelName = `mutqin-live-rtc-${sessionId}`;
 
-    const sendSignal = (payload: any) => {
+    const createOfferForViewer = async (viewerId: string) => {
       try {
-        this.rtcBroadcastChannel?.postMessage(payload);
-      } catch {}
-      try {
-        this.rtcSupabaseChannel?.send({ type: 'broadcast', event: 'rtc-signal', payload });
+        this.peers.get(viewerId)?.pc.close();
+        const pc = new RTCPeerConnection(ICE_SERVERS);
+        const slot: PeerSlot = { pc, pendingIce: [] };
+        this.peers.set(viewerId, slot);
+
+        const stream = this.localStream();
+        if (stream) {
+          stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        }
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            this.broadcastRtcSignal({
+              type: 'rtc-ice',
+              from: 'broadcaster',
+              viewerId,
+              candidate: ev.candidate.toJSON(),
+            });
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          const active = Array.from(this.peers.values()).filter((s) => s.pc.connectionState === 'connected').length;
+          this.activeViewers.set(active);
+        };
+
+        const offer = await pc.createOffer({ offerToReceiveVideo: false, offerToReceiveAudio: false });
+        await pc.setLocalDescription(offer);
+        this.broadcastRtcSignal({
+          type: 'rtc-offer',
+          viewerId,
+          sdp: pc.localDescription?.toJSON(),
+        });
       } catch {}
     };
 
     const handleSignal = async (msg: any) => {
       if (!msg) return;
       if (msg.type === 'viewer-join' && msg.viewerId) {
-        const viewerId = msg.viewerId as string;
-        try {
-          this.peers.get(viewerId)?.close();
-          const pc = new RTCPeerConnection(ICE_SERVERS);
-          this.peers.set(viewerId, pc);
-
-          const stream = this.localStream();
-          if (stream) {
-            stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-          }
-
-          pc.onicecandidate = (ev) => {
-            if (ev.candidate) {
-              sendSignal({
-                type: 'rtc-ice',
-                from: 'broadcaster',
-                viewerId,
-                candidate: ev.candidate.toJSON(),
-              });
-            }
-          };
-
-          pc.onconnectionstatechange = () => {
-            const active = Array.from(this.peers.values()).filter((p) => p.connectionState === 'connected').length;
-            this.activeViewers.set(active);
-          };
-
-          const offer = await pc.createOffer({ offerToReceiveVideo: false, offerToReceiveAudio: false });
-          await pc.setLocalDescription(offer);
-          sendSignal({
-            type: 'rtc-offer',
-            viewerId,
-            sdp: pc.localDescription?.toJSON(),
-          });
-        } catch {}
+        await createOfferForViewer(msg.viewerId);
       } else if (msg.type === 'rtc-answer' && msg.viewerId && msg.sdp) {
+        const slot = this.peers.get(msg.viewerId);
+        if (!slot) return;
         try {
-          const pc = this.peers.get(msg.viewerId);
-          if (pc) await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          await slot.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          for (const c of slot.pendingIce) {
+            await slot.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+          slot.pendingIce = [];
         } catch {}
       } else if (msg.type === 'rtc-ice' && msg.from === 'viewer' && msg.viewerId && msg.candidate) {
-        try {
-          const pc = this.peers.get(msg.viewerId);
-          if (pc) await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-        } catch {}
+        const slot = this.peers.get(msg.viewerId);
+        if (!slot) return;
+        if (slot.pc.remoteDescription) {
+          await slot.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+        } else {
+          slot.pendingIce.push(msg.candidate);
+        }
       }
     };
 
@@ -722,13 +790,13 @@ export class NativeLiveStreamingService {
         ch.on('broadcast', { event: 'rtc-signal' }, (ev: any) => void handleSignal(ev.payload))
           .subscribe((status: string) => {
             if (status === 'SUBSCRIBED') {
-              sendSignal({ type: 'broadcaster-ready' });
+              this.broadcastRtcSignal({ type: 'broadcaster-ready' });
             }
           });
       } catch {}
     }
 
-    sendSignal({ type: 'broadcaster-ready' });
+    this.broadcastRtcSignal({ type: 'broadcaster-ready' });
   }
 
   private teardownBroadcasterSignaling(): void {
@@ -747,26 +815,49 @@ export class NativeLiveStreamingService {
     }
     this.rtcSupabaseChannel = null;
 
-    for (const pc of this.peers.values()) {
+    for (const slot of this.peers.values()) {
       try {
-        pc.close();
+        slot.pc.close();
       } catch {}
     }
     this.peers.clear();
     this.activeViewers.set(0);
   }
 
-  private replaceTracksOnActivePeers(stream: MediaStream): void {
-    for (const pc of this.peers.values()) {
+  private async syncStreamToActivePeers(stream: MediaStream): Promise<void> {
+    if (!this.isBroadcasting() || !this.activeSessionId) return;
+    if (this.peers.size === 0) {
+      this.broadcastRtcSignal({ type: 'broadcaster-ready' });
+      return;
+    }
+
+    // Re-negotiate every peer with updated OBS / Screen tracks so late-connected sources appear cleanly
+    for (const [viewerId, slot] of this.peers.entries()) {
+      const pc = slot.pc;
       const senders = pc.getSenders();
+      let addedNewSender = false;
+
       stream.getTracks().forEach((track) => {
         const match = senders.find((s) => s.track?.kind === track.kind);
         if (match) {
           void match.replaceTrack(track);
         } else {
           pc.addTrack(track, stream);
+          addedNewSender = true;
         }
       });
+
+      if (addedNewSender) {
+        try {
+          const offer = await pc.createOffer({ offerToReceiveVideo: false, offerToReceiveAudio: false });
+          await pc.setLocalDescription(offer);
+          this.broadcastRtcSignal({
+            type: 'rtc-offer',
+            viewerId,
+            sdp: pc.localDescription?.toJSON(),
+          });
+        } catch {}
+      }
     }
   }
 

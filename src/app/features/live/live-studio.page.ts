@@ -187,7 +187,7 @@ import { LiveQnaComponent } from './live-qna.component';
                 <span class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-display text-xs font-semibold backdrop-blur"
                   [class]="streaming.captureStatus() === 'active' ? 'bg-emerald-600/90' : 'bg-black/60'">
                   <lucide-icon name="signal" [size]="13" />
-                  {{ streaming.captureStatus() === 'active' ? 'OBS / Video Feed Active' : 'Feed Idle' }}
+                  {{ streaming.captureStatus() === 'active' ? ('OBS Feed Live · ' + streaming.activeResolution()) : 'Feed Idle' }}
                 </span>
                 @if (streaming.isRecording()) {
                   <span class="inline-flex items-center gap-1.5 rounded-lg bg-red-700/90 px-2.5 py-1 font-display text-xs font-semibold">
@@ -284,13 +284,19 @@ import { LiveQnaComponent } from './live-qna.component';
                   <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface-warm p-3.5 border border-line/70">
                     <div class="text-xs space-y-0.5">
                       <p class="font-display font-bold text-ink flex items-center gap-1.5">
-                        @if (streaming.obsCameraDetected()) {
+                      @if (streaming.obsCameraDetected()) {
+                        <span class="flex items-center gap-1.5 text-emerald-700">
                           <lucide-icon name="badge-check" [size]="15" class="text-emerald-600" />
-                          OBS Virtual Camera detected! Ready for direct WebRTC stream.
-                        } @else {
+                          {{ i18n.lang() === 'ar' ? 'تم اكتشاف كاميرا OBS الافتراضية وجاهزة للبث المباشر!' : 'OBS Virtual Camera detected! Ready for Option A Direct WebRTC.' }}
+                        </span>
+                      } @else {
+                        <span class="flex items-center gap-1.5">
                           <lucide-icon name="info" [size]="15" class="text-primary" />
-                          1. Start Virtual Camera in OBS Studio · 2. Scan/Select Device · 3. Click Connect &amp; Go Live
-                        }
+                          {{ i18n.lang() === 'ar'
+                            ? '١. افتح برنامج OBS واضغط Start Virtual Camera · ٢. اضغط توصيل الكاميرا · ٣. اضغط بدء البث المباشر'
+                            : '1. In OBS click Start Virtual Camera · 2. Click Connect OBS Virtual Cam · 3. Click Start Broadcast' }}
+                        </span>
+                      }
                       </p>
                       <p class="text-ink-muted">Streams directly to all students viewing <code>/live/{{ s.id }}</code> with ~1.2s latency via WebRTC.</p>
                     </div>
@@ -552,7 +558,13 @@ export class LiveStudioPage implements OnInit {
 
   ngOnInit(): void {
     this.playbackUrlDraft = this.streaming.obsConfig().playbackUrl || '';
+    this.streaming.updateObsConfig({ mode: 'webrtc_obs' });
     void this.streaming.refreshDevices();
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+      const onDeviceChange = () => void this.streaming.refreshDevices();
+      navigator.mediaDevices.addEventListener?.('devicechange', onDeviceChange);
+      this.destroyRef.onDestroy(() => navigator.mediaDevices.removeEventListener?.('devicechange', onDeviceChange));
+    }
   }
 
   protected setObsMode(mode: 'webrtc_obs' | 'obs_rtmp'): void {

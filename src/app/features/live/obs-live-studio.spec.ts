@@ -89,6 +89,31 @@ describe('OBS Live Streaming Integration (Admin + Studio + Student)', () => {
     expect(updated?.playbackUrl).toBe('https://www.youtube.com/watch?v=obsTest12345');
   });
 
+  it('NativeLiveStreamingService detects and auto-selects OBS Virtual Camera when available', async () => {
+    const svc = TestBed.inject(NativeLiveStreamingService);
+    const originalMedia = navigator.mediaDevices;
+    const mockEnumerate = jasmine.createSpy('enumerateDevices').and.resolveTo([
+      { deviceId: 'cam-1', label: 'Integrated Webcam', kind: 'videoinput', groupId: 'g1', toJSON: () => ({}) },
+      { deviceId: 'obs-cam-1', label: 'OBS Virtual Camera', kind: 'videoinput', groupId: 'g2', toJSON: () => ({}) },
+      { deviceId: 'mic-1', label: 'Studio Microphone', kind: 'audioinput', groupId: 'g3', toJSON: () => ({}) },
+    ]);
+    try {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { enumerateDevices: mockEnumerate },
+      });
+      const list = await svc.refreshDevices();
+      expect(list.length).toBe(3);
+      expect(svc.obsCameraDetected()).toBeTrue();
+      expect(svc.selectedVideoDeviceId()).toBe('obs-cam-1');
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMedia,
+      });
+    }
+  });
+
   it('LiveSessionPage resolves active live playback iframe safely for authorized staff/students', () => {
     const admin = TestBed.inject(AdminService);
     const auth = TestBed.inject(AuthService);

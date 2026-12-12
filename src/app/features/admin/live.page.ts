@@ -61,20 +61,20 @@ type Tab = 'upcoming' | 'past';
         />
       </div>
 
-      <!-- Real OBS Studio Setup & Quick Connect Panel -->
+      <!-- Option A OBS Virtual Camera Quick-Launch Card -->
       @if (showObsSetup()) {
-        <section class="card border-s-4 border-s-primary p-5 sm:p-6 space-y-5">
+        <section class="card border-s-4 border-s-primary p-5 sm:p-6 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="font-display text-base font-bold text-ink flex items-center gap-2">
                 <lucide-icon name="video" [size]="18" class="text-primary" />
-                {{ i18n.lang() === 'ar' ? 'إعداد البث الحقيقي من برنامج OBS Studio' : 'OBS Studio Live Broadcast Configuration' }}
+                {{ i18n.lang() === 'ar' ? 'البث المباشر عبر OBS Virtual Camera (مباشرة بدون سيرفر)' : 'OBS Studio Live Broadcast Configuration (Option A: Direct WebRTC)' }}
               </h2>
               <p class="mt-0.5 text-xs text-ink-body">
                 {{
                   i18n.lang() === 'ar'
-                    ? 'اختر البث المباشر عبر الكاميرا الافتراضية لـ OBS (فوري بدون سيرفر) أو عبر RTMP إلى YouTube / Twitch / HLS.'
-                    : 'Stream directly via OBS Virtual Camera (WebRTC, <1.5s latency) or push OBS RTMP to YouTube Live, Twitch, Mux, or HLS.'
+                    ? 'افتح برنامج OBS واضغط Start Virtual Camera، ثم افتح Studio لأي حصة واضغط بدء البث لتظهر للطلاب فوراً بزمن تأخير أقل من ١.٥ ثانية.'
+                    : 'Open OBS Studio -> Start Virtual Camera, then open Live Studio on any session below to broadcast live video & audio directly to students (<1.5s latency).'
                 }}
               </p>
             </div>
@@ -98,76 +98,93 @@ type Tab = 'upcoming' | 'past';
             </div>
           </div>
 
-          <div class="grid gap-4 md:grid-cols-3">
-            <label class="block">
-              <span class="field-label">RTMP Ingest Preset</span>
-              <select
-                class="input input-plain text-sm"
-                [ngModel]="streaming.obsConfig().ingestPreset"
-                (ngModelChange)="changePreset($event)"
-              >
-                @for (p of presetKeys; track p) {
-                  <option [value]="p">{{ presets[p].label }}</option>
-                }
-              </select>
-            </label>
+          @if (streaming.obsConfig().mode === 'webrtc_obs') {
+            <div class="grid gap-3 sm:grid-cols-3 text-xs">
+              <div class="rounded-card border border-line/70 bg-surface-warm/70 p-3">
+                <p class="font-display font-bold text-primary">Step 1 · OBS Studio</p>
+                <p class="mt-1 text-ink-body">Arrange your slides/camera in OBS and click <strong>Start Virtual Camera</strong>.</p>
+              </div>
+              <div class="rounded-card border border-line/70 bg-surface-warm/70 p-3">
+                <p class="font-display font-bold text-primary">Step 2 · Studio Preview</p>
+                <p class="mt-1 text-ink-body">Click <strong>Studio</strong> on a session below and connect <strong>OBS Virtual Camera</strong>.</p>
+              </div>
+              <div class="rounded-card border border-line/70 bg-surface-warm/70 p-3">
+                <p class="font-display font-bold text-primary">Step 3 · Go Live</p>
+                <p class="mt-1 text-ink-body">Click <strong>Start Broadcast</strong> — students watching <code>/live/:id</code> see you live.</p>
+              </div>
+            </div>
+          } @else {
+            <div class="grid gap-4 md:grid-cols-3">
+              <label class="block">
+                <span class="field-label">RTMP Ingest Preset</span>
+                <select
+                  class="input input-plain text-sm"
+                  [ngModel]="streaming.obsConfig().ingestPreset"
+                  (ngModelChange)="changePreset($event)"
+                >
+                  @for (p of presetKeys; track p) {
+                    <option [value]="p">{{ presets[p].label }}</option>
+                  }
+                </select>
+              </label>
 
-            <div>
-              <span class="field-label">OBS Server (Settings -> Stream -> Server)</span>
-              <div class="flex gap-1.5">
-                <input
-                  type="text"
-                  class="input input-plain text-xs font-mono"
-                  dir="ltr"
-                  [ngModel]="streaming.obsConfig().serverUrl"
-                  (ngModelChange)="streaming.updateObsConfig({ serverUrl: $event })"
-                />
-                <button type="button" class="btn-icon shrink-0" (click)="copy(streaming.obsConfig().serverUrl)" title="Copy">
-                  <lucide-icon name="copy" [size]="15" />
-                </button>
+              <div>
+                <span class="field-label">OBS Server (Settings -> Stream -> Server)</span>
+                <div class="flex gap-1.5">
+                  <input
+                    type="text"
+                    class="input input-plain text-xs font-mono"
+                    dir="ltr"
+                    [ngModel]="streaming.obsConfig().serverUrl"
+                    (ngModelChange)="streaming.updateObsConfig({ serverUrl: $event })"
+                  />
+                  <button type="button" class="btn-icon shrink-0" (click)="copy(streaming.obsConfig().serverUrl)" title="Copy">
+                    <lucide-icon name="copy" [size]="15" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <span class="field-label">OBS Stream Key</span>
+                <div class="flex gap-1.5">
+                  <input
+                    [type]="showObsKey() ? 'text' : 'password'"
+                    class="input input-plain text-xs font-mono"
+                    dir="ltr"
+                    [ngModel]="streaming.obsConfig().streamKey"
+                    (ngModelChange)="streaming.updateObsConfig({ streamKey: $event })"
+                  />
+                  <button type="button" class="btn-icon shrink-0" (click)="showObsKey.set(!showObsKey())" title="Show/Hide">
+                    <lucide-icon [name]="showObsKey() ? 'eye-off' : 'eye'" [size]="15" />
+                  </button>
+                  <button type="button" class="btn-icon shrink-0" (click)="copy(streaming.obsConfig().streamKey)" title="Copy">
+                    <lucide-icon name="copy" [size]="15" />
+                  </button>
+                  <button type="button" class="btn-icon shrink-0" (click)="streaming.regenerateStreamKey()" title="Regenerate Key">
+                    <lucide-icon name="refresh-cw" [size]="15" />
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div>
-              <span class="field-label">OBS Stream Key</span>
-              <div class="flex gap-1.5">
+            <div class="grid gap-4 md:grid-cols-[1fr_auto] items-end">
+              <label class="block">
+                <span class="field-label">Default Student Playback URL (YouTube Live link, Twitch, or .m3u8 HLS)</span>
                 <input
-                  [type]="showObsKey() ? 'text' : 'password'"
-                  class="input input-plain text-xs font-mono"
+                  type="url"
+                  class="input input-plain text-sm [unicode-bidi:plaintext]"
                   dir="ltr"
-                  [ngModel]="streaming.obsConfig().streamKey"
-                  (ngModelChange)="streaming.updateObsConfig({ streamKey: $event })"
+                  placeholder="https://www.youtube.com/watch?v=... or https://stream.mux.com/...m3u8"
+                  [ngModel]="streaming.obsConfig().playbackUrl"
+                  (ngModelChange)="streaming.updateObsConfig({ playbackUrl: $event })"
                 />
-                <button type="button" class="btn-icon shrink-0" (click)="showObsKey.set(!showObsKey())" title="Show/Hide">
-                  <lucide-icon [name]="showObsKey() ? 'eye-off' : 'eye'" [size]="15" />
-                </button>
-                <button type="button" class="btn-icon shrink-0" (click)="copy(streaming.obsConfig().streamKey)" title="Copy">
-                  <lucide-icon name="copy" [size]="15" />
-                </button>
-                <button type="button" class="btn-icon shrink-0" (click)="streaming.regenerateStreamKey()" title="Regenerate Key">
-                  <lucide-icon name="refresh-cw" [size]="15" />
-                </button>
-              </div>
+                <span class="mt-1 block text-xs text-ink-muted">{{ presets[streaming.obsConfig().ingestPreset].hint }}</span>
+              </label>
+              <span class="tag tone-brand py-2 px-3 text-xs">
+                Recommended OBS Bitrate: {{ streaming.obsConfig().videoBitrateKbps }} kbps · Keyframe 2s
+              </span>
             </div>
-          </div>
-
-          <div class="grid gap-4 md:grid-cols-[1fr_auto] items-end">
-            <label class="block">
-              <span class="field-label">Default Student Playback URL (YouTube Live link, Twitch, or .m3u8 HLS)</span>
-              <input
-                type="url"
-                class="input input-plain text-sm [unicode-bidi:plaintext]"
-                dir="ltr"
-                placeholder="https://www.youtube.com/watch?v=... or https://stream.mux.com/...m3u8"
-                [ngModel]="streaming.obsConfig().playbackUrl"
-                (ngModelChange)="streaming.updateObsConfig({ playbackUrl: $event })"
-              />
-              <span class="mt-1 block text-xs text-ink-muted">{{ presets[streaming.obsConfig().ingestPreset].hint }}</span>
-            </label>
-            <span class="tag tone-brand py-2 px-3 text-xs">
-              Recommended OBS Bitrate: {{ streaming.obsConfig().videoBitrateKbps }} kbps · Keyframe 2s
-            </span>
-          </div>
+          }
         </section>
       }
 
