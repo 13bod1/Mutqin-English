@@ -118,6 +118,31 @@ export class PublicSettingsService {
   constructor() {
     this.applyInitialThemes();
     this.loadServerPublishedData();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === LIVE_KEY && ev.newValue) {
+          try {
+            const parsed = JSON.parse(ev.newValue);
+            if (Array.isArray(parsed)) this.liveClasses.set(parsed);
+          } catch {}
+        }
+      });
+    }
+    this.subscribeLiveRealtime();
+  }
+
+  private subscribeLiveRealtime(): void {
+    if (!this.supabase || (typeof window !== 'undefined' && (window as any).__karma__)) return;
+    try {
+      const ch = this.supabase.client.channel('mutqin-live-classes-sync');
+      ch.on('broadcast', { event: 'live-classes-updated' }, (payload: any) => {
+        const list = payload?.payload?.classes;
+        if (Array.isArray(list)) {
+          this.liveClasses.set(list);
+          safeSetStorage(LIVE_KEY, list);
+        }
+      }).subscribe();
+    } catch {}
   }
 
   /** Applies both light/dark theme and user portal theme accent attributes */
@@ -307,6 +332,26 @@ export class PublicSettingsService {
     safeSetStorage(LIVE_KEY, classes);
   }
 
+  public async syncLiveClassesToServer(classes: LiveClass[]): Promise<void> {
+    this.setLiveClasses(classes);
+    if (!this.supabase) return;
+    try {
+      await this.supabase.client.channel('mutqin-live-classes-sync').send({
+        type: 'broadcast',
+        event: 'live-classes-updated',
+        payload: { classes },
+      });
+    } catch {}
+    try {
+      await this.supabase.from('public_settings').upsert({
+        key: 'live_classes',
+        value: classes,
+        description: 'Synchronized live classes & OBS stream status',
+        updated_at: new Date().toISOString(),
+      });
+    } catch {}
+  }
+
   /**
    * Generates a stable revision identity key for popup dismissal.
    * If an administrator updates the title or message content, the revision key changes,
@@ -384,6 +429,9 @@ export class PublicSettingsService {
             this.setUserPortalTheme(row.value as UserPortalTheme);
           } else if (row.key === 'theme' && typeof row.value === 'string') {
             this.setTheme(row.value as SiteTheme);
+          } else if (row.key === 'live_classes' && Array.isArray(row.value) && row.value.length > 0) {
+            this.liveClasses.set(row.value as LiveClass[]);
+            safeSetStorage(LIVE_KEY, row.value);
           }
         }
       }

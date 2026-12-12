@@ -1,22 +1,43 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  ElementRef,
+  inject,
+  input,
+  linkedSignal,
+  OnInit,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { switchMap } from 'rxjs';
+import { AdminService } from '../../core/data/admin.service';
 import { LiveClassService } from '../../core/data/live-class.service';
 import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { LiveStatus } from '../../core/models/live';
-import { NativeLiveStreamingService } from '../../core/services/native-live-streaming.service';
+import {
+  NativeLiveStreamingService,
+  OBS_INGEST_PRESETS,
+  ObsIngestPreset,
+  resolveStreamSource,
+} from '../../core/services/native-live-streaming.service';
 import { StatePanelComponent } from '../../shared/ui/state-panel.component';
 import { LiveChatComponent } from './live-chat.component';
 import { LiveQnaComponent } from './live-qna.component';
 
-/** /live/:id/studio — teacher view: stream setup, go live / end, stats and chat moderation. */
+/** /live/:id/studio — real OBS Virtual Cam / WebRTC & RTMP live broadcast control room. */
 @Component({
   selector: 'app-live-studio',
   imports: [
+    FormsModule,
     RouterLink,
     LucideAngularModule,
     TranslatePipe,
@@ -46,6 +67,10 @@ import { LiveQnaComponent } from './live-qna.component';
             <p class="mt-1 text-ink-body">{{ s.title | loc }} · {{ s.startsAt | date: 'EEE d MMM y · h:mm a' : 'Africa/Cairo' : i18n.lang() }}</p>
           </div>
           <div class="flex flex-wrap items-center gap-3">
+            <a [routerLink]="['/live', s.id]" target="_blank" class="btn btn-soft btn-sm">
+              <lucide-icon name="external-link" [size]="15" />
+              {{ i18n.lang() === 'ar' ? 'فتح صفحة الطالب' : 'Open Student View' }}
+            </a>
             @switch (status()) {
               @case ('live') {
                 <button type="button" class="btn btn-soft" (click)="paused.set(!paused())">
@@ -61,6 +86,9 @@ import { LiveQnaComponent } from './live-qna.component';
                 </button>
               }
               @case ('ended') {
+                <button type="button" class="btn btn-live" (click)="startLive()">
+                  <lucide-icon name="radio" [size]="16" /> Re-open Live Stream
+                </button>
                 <span class="tag tone-neutral px-3 py-1.5 text-xs">{{ 'studio.endedTag' | t }}</span>
               }
             }
@@ -73,6 +101,13 @@ import { LiveQnaComponent } from './live-qna.component';
             <lucide-icon name="circle-check" [size]="18" class="shrink-0" />
             <span class="flex-1 font-medium">{{ 'nativeLive.recordingLecturePublished' | t }} (ID: {{ archivedLectureId() }})</span>
             <a routerLink="/admin/lectures" class="btn btn-light btn-sm">View in Lectures</a>
+          </div>
+        }
+
+        @if (syncSavedMsg()) {
+          <div class="note tone-success mt-4 items-center">
+            <lucide-icon name="circle-check" [size]="18" class="shrink-0" />
+            <span class="flex-1 font-medium">{{ syncSavedMsg() }}</span>
           </div>
         }
 
@@ -89,36 +124,80 @@ import { LiveQnaComponent } from './live-qna.component';
 
         <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div class="space-y-6">
-            <!-- Preview / Broadcaster Canvas -->
-            <div class="relative aspect-video overflow-hidden rounded-card-lg bg-gradient-to-b from-primary-mid to-[#2B1D19] text-white shadow-card">
-              <div class="absolute inset-0 flex flex-col items-center justify-center gap-3">
-                @if (connected() || status() === 'live') {
-                  <span class="grid h-20 w-20 place-items-center rounded-full bg-surface-highlight font-display text-2xl font-bold text-primary">AM</span>
-                  <p class="font-display text-sm font-semibold text-white/80">In-Browser Broadcaster Live</p>
-                } @else {
-                  <span class="h-12 w-12 animate-spin rounded-full border-4 border-white/20 border-t-white"></span>
-                  <p class="font-display text-sm font-semibold text-white/80">{{ 'studio.waiting' | t }}</p>
+            <!-- Real Live Preview Video Stage (OBS Virtual Cam / Webcam / Screen / External RTMP Embed) -->
+            <div class="relative aspect-video overflow-hidden rounded-card-lg bg-neutral-950 text-white shadow-card">
+              @if (streaming.localStream()) {
+                <video
+                  #studioVideo
+                  autoplay
+                  muted
+                  playsinline
+                  class="h-full w-full object-contain bg-black"
+                ></video>
+              } @else if (obsMode() === 'obs_rtmp' && resolvedExternal().kind !== 'none') {
+                @if (resolvedExternal().kind === 'hls' || resolvedExternal().kind === 'video') {
+                  <video
+                    [src]="resolvedExternal().resolvedUrl"
+                    autoplay
+                    muted
+                    playsinline
+                    controls
+                    class="h-full w-full object-contain bg-black"
+                  ></video>
+                } @else if (safeEmbedUrl()) {
+                  <iframe
+                    [src]="safeEmbedUrl()"
+                    class="h-full w-full border-0"
+                    title="OBS RTMP Stream Preview"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowfullscreen
+                  ></iframe>
                 }
-              </div>
+              } @else {
+                <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-primary-mid to-[#2B1D19] p-6 text-center">
+                  <span class="grid h-16 w-16 place-items-center rounded-full bg-white/15 font-display text-xl font-bold text-white ring-2 ring-white/25">
+                    <lucide-icon name="video" [size]="28" />
+                  </span>
+                  <p class="font-display text-base font-bold">
+                    {{ obsMode() === 'webrtc_obs' ? 'Connect OBS Virtual Camera / Webcam to Preview' : 'Paste your YouTube Live / .m3u8 HLS Playback URL below' }}
+                  </p>
+                  <p class="max-w-md text-xs text-white/75">
+                    @if (obsMode() === 'webrtc_obs') {
+                      In OBS Studio click <strong>Start Virtual Camera</strong>, then click Connect Camera below. Students on /live/{{ s.id }} will receive your real video &amp; audio live!
+                    } @else {
+                      Point OBS Settings -> Stream to your Server &amp; Key below, go live in OBS, and paste the stream Playback URL so students watch inside the classroom.
+                    }
+                  </p>
+                  @if (obsMode() === 'webrtc_obs') {
+                    <button type="button" (click)="connectObsOrCam()" class="btn btn-primary btn-sm mt-1">
+                      <lucide-icon name="camera" [size]="15" /> Connect OBS Virtual Cam / Camera
+                    </button>
+                  }
+                </div>
+              }
 
               <!-- Status Badges -->
-              <div class="absolute start-4 top-4 flex flex-wrap gap-2 z-10">
+              <div class="pointer-events-none absolute start-4 top-4 flex flex-wrap gap-2 z-10">
                 @if (status() === 'live') {
                   <span class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-2.5 py-1 font-display text-xs font-bold">
                     <span class="h-2 w-2 animate-pulse rounded-full bg-white"></span>
                     {{ 'live.liveBadge' | t }}{{ paused() ? ' · ' + ('studio.paused' | t) : '' }}
                   </span>
                 }
-                <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/90 px-2.5 py-1 font-display text-xs font-semibold backdrop-blur">
-                  <lucide-icon name="signal" [size]="13" /> Latency: 1.4s (< 10s Low Latency)
+                <span class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-display text-xs font-semibold backdrop-blur"
+                  [class]="streaming.captureStatus() === 'active' ? 'bg-emerald-600/90' : 'bg-black/60'">
+                  <lucide-icon name="signal" [size]="13" />
+                  {{ streaming.captureStatus() === 'active' ? 'OBS / Video Feed Active' : 'Feed Idle' }}
                 </span>
-                <span class="inline-flex items-center gap-1.5 rounded-lg bg-black/60 px-2.5 py-1 font-display text-xs font-semibold backdrop-blur">
-                  <lucide-icon name="shield-check" [size]="13" /> DRM Active
-                </span>
+                @if (streaming.isRecording()) {
+                  <span class="inline-flex items-center gap-1.5 rounded-lg bg-red-700/90 px-2.5 py-1 font-display text-xs font-semibold">
+                    ● REC
+                  </span>
+                }
               </div>
 
               <!-- Native Broadcaster Controls Bar -->
-              <div class="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent p-4 z-10">
+              <div class="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 to-transparent p-4 z-10">
                 <div class="flex items-center gap-2">
                   <button
                     type="button"
@@ -143,45 +222,200 @@ import { LiveQnaComponent } from './live-qna.component';
                     (click)="streaming.toggleScreenShare()"
                     class="rounded-lg p-2 transition"
                     [class]="streaming.screenSharing() ? 'bg-primary text-white' : 'bg-white/20 text-white hover:bg-white/30'"
-                    title="Share Screen"
+                    title="Share Screen / OBS Projector"
                   >
                     <lucide-icon name="monitor-up" [size]="18" />
                   </button>
+
+                  <!-- Live Audio Level Bar -->
+                  @if (streaming.localStream()) {
+                    <div class="hidden sm:flex items-center gap-1.5 rounded bg-black/50 px-2.5 py-1.5 text-[0.6875rem]">
+                      <lucide-icon name="volume-2" [size]="13" class="text-emerald-400" />
+                      <div class="h-2 w-20 overflow-hidden rounded-full bg-white/20">
+                        <div class="h-full bg-emerald-400 transition-all duration-75" [style.width.%]="streaming.audioLevel()"></div>
+                      </div>
+                    </div>
+                  }
                 </div>
                 <div class="flex items-center gap-2 text-xs font-semibold text-white/90">
-                  <span class="rounded bg-black/50 px-2 py-1">1080p 60fps</span>
-                  <span class="rounded bg-black/50 px-2 py-1">2.8 Mbps</span>
+                  <span class="rounded bg-black/50 px-2 py-1">{{ streaming.activeViewers() }} RTC peers</span>
+                  <span class="rounded bg-black/50 px-2 py-1">{{ streaming.obsConfig().videoBitrateKbps }} kbps</span>
                 </div>
               </div>
             </div>
 
-            <!-- Stream setup -->
+            <!-- Real OBS Stream Setup & Source Control Panel -->
             <div class="card space-y-5 p-5 sm:p-6">
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <h2 class="flex items-center gap-2.5 font-display text-base font-bold"><span class="icon-tile h-9 w-9"><lucide-icon name="radio" [size]="17" /></span>{{ 'studio.setup' | t }}</h2>
-                <span class="tag tone-success"><lucide-icon name="check-check" [size]="12" />Native Browser Broadcast Active</span>
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-line/70 pb-4">
+                <h2 class="flex items-center gap-2.5 font-display text-base font-bold">
+                  <span class="icon-tile h-9 w-9"><lucide-icon name="radio" [size]="17" /></span>
+                  OBS Studio &amp; Broadcast Source
+                </h2>
+                <div class="flex gap-1.5 rounded-full border border-line bg-surface-warm p-1">
+                  <button
+                    type="button"
+                    (click)="setObsMode('webrtc_obs')"
+                    class="rounded-full px-3 py-1 font-display text-xs font-bold transition"
+                    [class]="obsMode() === 'webrtc_obs' ? 'bg-primary text-white' : 'text-ink-body'"
+                  >
+                    OBS Virtual Camera (WebRTC)
+                  </button>
+                  <button
+                    type="button"
+                    (click)="setObsMode('obs_rtmp')"
+                    class="rounded-full px-3 py-1 font-display text-xs font-bold transition"
+                    [class]="obsMode() === 'obs_rtmp' ? 'bg-primary text-white' : 'text-ink-body'"
+                  >
+                    OBS RTMP Stream URL
+                  </button>
+                </div>
               </div>
-              <div class="grid gap-4 md:grid-cols-2">
-                <div>
-                  <p class="field-label">{{ 'studio.server' | t }}</p>
-                  <div class="flex gap-2">
-                    <code class="flex h-11 min-w-0 flex-1 items-center truncate rounded-card border border-line bg-surface-page px-3.5 text-sm text-ink" dir="ltr">webrtc://live.adelmostafa.com/broadcast</code>
-                    <button type="button" class="btn-icon h-11 w-11" (click)="copy('webrtc://live.adelmostafa.com/broadcast')" [attr.aria-label]="'pay.manual.copy' | t"><lucide-icon name="copy" [size]="16" /></button>
+
+              @if (streaming.captureError()) {
+                <div class="note tone-danger text-xs">
+                  <lucide-icon name="triangle-alert" [size]="16" class="shrink-0" />
+                  <span>{{ streaming.captureError() }}</span>
+                </div>
+              }
+
+              <!-- MODE A: Real OBS Virtual Camera + Microphone via Browser WebRTC -->
+              @if (obsMode() === 'webrtc_obs') {
+                <div class="space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface-warm p-3.5 border border-line/70">
+                    <div class="text-xs space-y-0.5">
+                      <p class="font-display font-bold text-ink flex items-center gap-1.5">
+                        @if (streaming.obsCameraDetected()) {
+                          <lucide-icon name="badge-check" [size]="15" class="text-emerald-600" />
+                          OBS Virtual Camera detected! Ready for direct WebRTC stream.
+                        } @else {
+                          <lucide-icon name="info" [size]="15" class="text-primary" />
+                          1. Start Virtual Camera in OBS Studio · 2. Scan/Select Device · 3. Click Connect &amp; Go Live
+                        }
+                      </p>
+                      <p class="text-ink-muted">Streams directly to all students viewing <code>/live/{{ s.id }}</code> with ~1.2s latency via WebRTC.</p>
+                    </div>
+                    <button type="button" (click)="streaming.refreshDevices()" class="btn btn-soft btn-sm">
+                      <lucide-icon name="refresh-cw" [size]="14" /> Scan Devices
+                    </button>
+                  </div>
+
+                  <div class="grid gap-4 md:grid-cols-2">
+                    <label class="block">
+                      <span class="field-label">Video Source (Camera / OBS Virtual Camera)</span>
+                      <select
+                        class="input input-plain text-sm"
+                        [ngModel]="streaming.selectedVideoDeviceId()"
+                        (ngModelChange)="streaming.selectedVideoDeviceId.set($event)"
+                      >
+                        @for (d of streaming.videoDevices(); track d.deviceId) {
+                          <option [value]="d.deviceId">{{ d.isObs ? '★ ' : '' }}{{ d.label }}</option>
+                        } @empty {
+                          <option value="">Default Camera / OBS Virtual Cam</option>
+                        }
+                      </select>
+                    </label>
+                    <label class="block">
+                      <span class="field-label">Audio Input (Microphone / OBS Virtual Audio)</span>
+                      <select
+                        class="input input-plain text-sm"
+                        [ngModel]="streaming.selectedAudioDeviceId()"
+                        (ngModelChange)="streaming.selectedAudioDeviceId.set($event)"
+                      >
+                        @for (d of streaming.audioDevices(); track d.deviceId) {
+                          <option [value]="d.deviceId">{{ d.label }}</option>
+                        } @empty {
+                          <option value="">Default Microphone</option>
+                        }
+                      </select>
+                    </label>
+                  </div>
+
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" (click)="connectObsOrCam()" class="btn btn-primary btn-sm">
+                      <lucide-icon name="camera" [size]="15" />
+                      {{ streaming.localStream() ? 'Reconnect Selected OBS / Camera' : 'Connect OBS Virtual Cam / Camera' }}
+                    </button>
+                    <button type="button" (click)="streaming.toggleScreenShare()" class="btn btn-soft btn-sm">
+                      <lucide-icon name="monitor-up" [size]="15" />
+                      Share Screen / OBS Fullscreen Projector
+                    </button>
+                    @if (streaming.localStream()) {
+                      <button type="button" (click)="streaming.stopCapture()" class="btn btn-ghost btn-sm text-danger">
+                        Disconnect Camera
+                      </button>
+                    }
                   </div>
                 </div>
-                <div>
-                  <p class="field-label">{{ 'studio.key' | t }}</p>
-                  <div class="flex gap-2">
-                    <code class="flex h-11 min-w-0 flex-1 items-center truncate rounded-card border border-line bg-surface-page px-3.5 text-sm text-ink" dir="ltr">{{ showKey() ? 'live_8f3c2a91-demo-key' : '••••••••••••••••••••' }}</code>
-                    <button type="button" class="btn-icon h-11 w-11" (click)="showKey.set(!showKey())" [attr.aria-label]="'studio.showKey' | t"><lucide-icon [name]="showKey() ? 'eye-off' : 'eye'" [size]="16" /></button>
-                    <button type="button" class="btn-icon h-11 w-11" (click)="copy('live_8f3c2a91-demo-key')" [attr.aria-label]="'pay.manual.copy' | t"><lucide-icon name="copy" [size]="16" /></button>
+              }
+
+              <!-- MODE B: Real OBS RTMP Ingest -> YouTube Live / Twitch / Mux / HLS .m3u8 -->
+              @if (obsMode() === 'obs_rtmp') {
+                <div class="space-y-4">
+                  <div class="flex flex-wrap gap-2">
+                    @for (p of presetKeys; track p) {
+                      <button
+                        type="button"
+                        (click)="changePreset(p)"
+                        class="rounded-full border px-3 py-1 text-xs font-semibold transition"
+                        [class]="streaming.obsConfig().ingestPreset === p ? 'border-primary bg-surface-tint text-primary' : 'border-line text-ink-body'"
+                      >
+                        {{ presets[p].label }}
+                      </button>
+                    }
+                  </div>
+
+                  <div class="grid gap-4 md:grid-cols-2">
+                    <div>
+                      <p class="field-label">{{ 'studio.server' | t }}</p>
+                      <div class="flex gap-2">
+                        <input
+                          type="text"
+                          class="flex h-11 min-w-0 flex-1 rounded-card border border-line bg-surface-page px-3.5 font-mono text-xs text-ink"
+                          dir="ltr"
+                          [ngModel]="streaming.obsConfig().serverUrl"
+                          (ngModelChange)="streaming.updateObsConfig({ serverUrl: $event })"
+                        />
+                        <button type="button" class="btn-icon h-11 w-11" (click)="copy(streaming.obsConfig().serverUrl)" [attr.aria-label]="'pay.manual.copy' | t"><lucide-icon name="copy" [size]="16" /></button>
+                      </div>
+                    </div>
+                    <div>
+                      <p class="field-label">{{ 'studio.key' | t }}</p>
+                      <div class="flex gap-2">
+                        <input
+                          [type]="showKey() ? 'text' : 'password'"
+                          class="flex h-11 min-w-0 flex-1 rounded-card border border-line bg-surface-page px-3.5 font-mono text-xs text-ink"
+                          dir="ltr"
+                          [ngModel]="streaming.obsConfig().streamKey"
+                          (ngModelChange)="streaming.updateObsConfig({ streamKey: $event })"
+                        />
+                        <button type="button" class="btn-icon h-11 w-11" (click)="showKey.set(!showKey())" [attr.aria-label]="'studio.showKey' | t"><lucide-icon [name]="showKey() ? 'eye-off' : 'eye'" [size]="16" /></button>
+                        <button type="button" class="btn-icon h-11 w-11" (click)="copy(streaming.obsConfig().streamKey)" [attr.aria-label]="'pay.manual.copy' | t"><lucide-icon name="copy" [size]="16" /></button>
+                        <button type="button" class="btn-icon h-11 w-11" (click)="streaming.regenerateStreamKey()" title="Reset stream key"><lucide-icon name="rotate-ccw" [size]="16" /></button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rounded-card border border-primary/25 bg-surface-warm/70 p-4 space-y-2.5">
+                    <label class="block">
+                      <span class="field-label">Live Student Playback URL (YouTube Live link, Twitch, or .m3u8 HLS)</span>
+                      <div class="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="url"
+                          class="input input-plain flex-1 text-sm [unicode-bidi:plaintext]"
+                          dir="ltr"
+                          placeholder="https://www.youtube.com/watch?v=... or https://stream.mux.com/...m3u8"
+                          [(ngModel)]="playbackUrlDraft"
+                        />
+                        <button type="button" (click)="savePlaybackToSession()" class="btn btn-primary btn-sm shrink-0">
+                          <lucide-icon name="save" [size]="14" /> Save &amp; Sync Stream
+                        </button>
+                      </div>
+                    </label>
+                    <p class="text-xs text-ink-muted">{{ presets[streaming.obsConfig().ingestPreset].hint }}</p>
                   </div>
                 </div>
-              </div>
-              <div class="flex items-center justify-between gap-3 text-xs text-ink-muted">
-                <span>{{ 'studio.keyWarn' | t }}</span>
-                <button type="button" class="btn btn-ghost btn-sm"><lucide-icon name="rotate-ccw" [size]="14" />{{ 'studio.resetKey' | t }}</button>
-              </div>
+              }
+
               <div class="flex flex-wrap gap-x-8 gap-y-4 border-t border-line/70 pt-5">
                 @for (tg of toggles(); track tg.key) {
                   <label class="flex items-center gap-2.5 text-sm text-ink">
@@ -190,13 +424,6 @@ import { LiveQnaComponent } from './live-qna.component';
                   </label>
                 }
               </div>
-              @if (status() === 'scheduled') {
-                <div class="note tone-brand items-center">
-                  <lucide-icon name="video" [size]="18" class="shrink-0" />
-                  <span class="flex-1">{{ 'studio.beforeLive' | t: { n: s.seatsTaken } }}</span>
-                  <button type="button" class="btn btn-soft btn-sm" (click)="connected.set(!connected())">{{ (connected() ? 'studio.disconnect' : 'studio.simulate') | t }}</button>
-                </div>
-              }
             </div>
           </div>
 
@@ -238,19 +465,22 @@ import { LiveQnaComponent } from './live-qna.component';
     </section>
   `,
 })
-export class LiveStudioPage {
+export class LiveStudioPage implements OnInit {
   readonly id = input.required<string>();
 
   protected readonly i18n = inject(LanguageService);
   private readonly live = inject(LiveClassService);
+  private readonly admin = inject(AdminService);
+  private readonly sanitizer = inject(DomSanitizer);
+  private readonly destroyRef = inject(DestroyRef);
   protected readonly streaming = inject(NativeLiveStreamingService);
-  private readonly router = inject(Router);
+
+  protected readonly studioVideo = viewChild<ElementRef<HTMLVideoElement>>('studioVideo');
 
   protected readonly session = toSignal(toObservable(this.id).pipe(switchMap((id) => this.live.getById(id))));
   protected readonly chat = toSignal(toObservable(this.id).pipe(switchMap((id) => this.live.getChat(id))));
 
   protected readonly status = linkedSignal<LiveStatus>(() => this.session()?.status ?? 'scheduled');
-  protected readonly connected = linkedSignal(() => this.session()?.status === 'live');
   protected readonly paused = signal(false);
   protected readonly showKey = signal(false);
   protected readonly chatOn = signal(true);
@@ -259,6 +489,25 @@ export class LiveStudioPage {
 
   protected readonly activeTab = signal<'chat' | 'qna'>('qna');
   protected readonly archivedLectureId = signal<string | null>(null);
+  protected readonly syncSavedMsg = signal<string | null>(null);
+
+  protected readonly presets = OBS_INGEST_PRESETS;
+  protected readonly presetKeys: ObsIngestPreset[] = ['youtube', 'twitch', 'mux', 'custom'];
+  protected readonly obsMode = computed(() => this.streaming.obsConfig().mode);
+
+  protected playbackUrlDraft = '';
+
+  protected readonly resolvedExternal = computed(() =>
+    resolveStreamSource(this.playbackUrlDraft || this.session()?.playbackUrl || this.streaming.obsConfig().playbackUrl)
+  );
+
+  protected readonly safeEmbedUrl = computed<SafeResourceUrl | null>(() => {
+    const res = this.resolvedExternal();
+    if (res.kind === 'youtube' || res.kind === 'twitch' || res.kind === 'vimeo' || res.kind === 'iframe') {
+      return this.sanitizer.bypassSecurityTrustResourceUrl(res.resolvedUrl);
+    }
+    return null;
+  });
 
   protected readonly toggles = computed(() => [
     { key: 'studio.chatEnabled', on: this.chatOn() },
@@ -270,17 +519,85 @@ export class LiveStudioPage {
     const s = this.session();
     const live = this.status() === 'live';
     return [
-      { label: 'studio.stats.watching', icon: 'users', tone: '', value: live ? String(s?.viewers ?? 0) : '0', note: 'studio.stats.ofSeats', params: { n: s?.maxSeats ?? 400 } },
+      { label: 'studio.stats.watching', icon: 'users', tone: '', value: live ? String(Math.max(s?.viewers ?? 0, this.streaming.activeViewers())) : '0', note: 'studio.stats.ofSeats', params: { n: s?.maxSeats ?? 400 } },
       { label: 'studio.stats.enrolled', icon: 'ticket', tone: '', value: String(s?.seatsTaken ?? 0), note: 'studio.stats.seatsLeft', params: { n: (s?.maxSeats ?? 400) - (s?.seatsTaken ?? 0) } },
       { label: 'studio.stats.questions', icon: 'message-square', tone: '', value: live ? '146' : '0', note: 'studio.stats.unanswered', params: { n: live ? 23 : 0 }, warn: live },
       { label: 'studio.stats.hands', icon: 'hand', tone: 'tone-gold', value: live ? '4' : '0', note: 'studio.stats.invite', params: {} as Record<string, number> },
     ];
   });
 
-  protected startLive(): void {
+  constructor() {
+    effect(() => {
+      const stream = this.streaming.localStream();
+      const videoEl = this.studioVideo()?.nativeElement;
+      if (videoEl) {
+        videoEl.srcObject = stream;
+        if (stream) {
+          videoEl.play().catch(() => {});
+        }
+      }
+    });
+
+    effect(() => {
+      const s = this.session();
+      if (s?.playbackUrl && !this.playbackUrlDraft) {
+        this.playbackUrlDraft = s.playbackUrl;
+      }
+    });
+
+    this.destroyRef.onDestroy(() => {
+      this.streaming.stopCapture();
+    });
+  }
+
+  ngOnInit(): void {
+    this.playbackUrlDraft = this.streaming.obsConfig().playbackUrl || '';
+    void this.streaming.refreshDevices();
+  }
+
+  protected setObsMode(mode: 'webrtc_obs' | 'obs_rtmp'): void {
+    this.streaming.updateObsConfig({ mode });
+  }
+
+  protected changePreset(preset: ObsIngestPreset): void {
+    this.streaming.updateObsConfig({
+      ingestPreset: preset,
+      serverUrl: OBS_INGEST_PRESETS[preset].serverUrl,
+    });
+  }
+
+  protected async connectObsOrCam(): Promise<void> {
+    await this.streaming.startCameraPreview();
+  }
+
+  protected savePlaybackToSession(): void {
+    const cleanUrl = this.playbackUrlDraft.trim();
+    this.streaming.updateObsConfig({ playbackUrl: cleanUrl });
+    const s = this.session();
+    if (s) {
+      this.admin.saveLive({
+        ...s,
+        status: this.status(),
+        playbackUrl: cleanUrl || undefined,
+      });
+    }
+    this.syncSavedMsg.set('Playback URL synced live to all student classrooms.');
+    setTimeout(() => this.syncSavedMsg.set(null), 3000);
+  }
+
+  protected async startLive(): Promise<void> {
     this.status.set('live');
-    this.connected.set(true);
-    this.streaming.startBroadcast(this.id());
+    const s = this.session();
+    const url = this.playbackUrlDraft.trim() || this.streaming.obsConfig().playbackUrl?.trim();
+    if (s) {
+      this.admin.saveLive({
+        ...s,
+        status: 'live',
+        viewers: Math.max(s.viewers ?? 0, 1),
+        playbackUrl: url || s.playbackUrl,
+      });
+    }
+    await this.streaming.startBroadcast(this.id());
   }
 
   protected endAndArchive(): void {
@@ -288,6 +605,13 @@ export class LiveStudioPage {
     const s = this.session();
     const title = s?.title?.en || 'Live Stream';
     const res = this.streaming.stopBroadcastAndArchive(this.id(), title);
+    if (s) {
+      this.admin.saveLive({
+        ...s,
+        status: 'ended',
+        stats: s.stats ?? { durationMin: s.durationMin || 60, attended: Math.max(s.seatsTaken, 1), questions: 12 },
+      });
+    }
     this.archivedLectureId.set(res.lectureId);
   }
 

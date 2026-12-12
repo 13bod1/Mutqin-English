@@ -807,7 +807,7 @@ export class AdminService {
   saveLive(s: LiveClass): void {
     this.liveClasses.update((list) => {
       const updated = list.some((x) => x.id === s.id) ? list.map((x) => (x.id === s.id ? s : x)) : [...list, s];
-      this.publicSettings.setLiveClasses(updated);
+      void this.publicSettings.syncLiveClassesToServer(updated);
       return updated;
     });
   }

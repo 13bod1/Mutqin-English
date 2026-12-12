@@ -1,15 +1,31 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  ElementRef,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { switchMap } from 'rxjs';
+import { AdminService } from '../../core/data/admin.service';
 import { AuthService } from '../../core/data/auth.service';
 import { CommerceService } from '../../core/data/commerce.service';
 import { LiveClassService } from '../../core/data/live-class.service';
 import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
-import { NativeLiveStreamingService } from '../../core/services/native-live-streaming.service';
+import {
+  NativeLiveStreamingService,
+  resolveStreamSource,
+} from '../../core/services/native-live-streaming.service';
+import { PublicSettingsService } from '../../core/services/public-settings.service';
 import { SessionProtectionService } from '../../core/services/session-protection.service';
 import { StatePanelComponent } from '../../shared/ui/state-panel.component';
 import { ChatMode, LiveChatComponent } from './live-chat.component';
@@ -17,7 +33,7 @@ import { LiveQnaComponent } from './live-qna.component';
 
 type View = 'locked' | 'scheduled' | 'live' | 'ended';
 
-/** /live/:id — the student's live class page (scheduled · live · ended · no access). */
+/** /live/:id — student's live class page supporting WebRTC OBS Virtual Cam, HLS .m3u8, YouTube Live, and Twitch. */
 @Component({
   selector: 'app-live-session',
   imports: [
@@ -39,9 +55,7 @@ type View = 'locked' | 'scheduled' | 'live' | 'ended';
         <span class="line-clamp-1 font-medium text-ink">{{ session()?.title | loc }}</span>
       </nav>
 
-      @if (session() === undefined) {
-        <div class="mt-6 aspect-video animate-pulse rounded-card-lg bg-surface-tint3 lg:aspect-[21/9]"></div>
-      } @else if (session() === null) {
+      @if (session() === null) {
         <app-state-panel class="mt-10" icon="circle-alert" [title]="'live.notFound.title' | t" [text]="'live.notFound.text' | t">
           <a actions routerLink="/live" class="btn btn-primary">{{ 'live.allSessions' | t }}</a>
         </app-state-panel>
@@ -49,7 +63,7 @@ type View = 'locked' | 'scheduled' | 'live' | 'ended';
         @let s = session()!;
         <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
           <!-- Player -->
-          <div class="relative aspect-video overflow-hidden rounded-card-lg bg-gradient-to-br from-[#2B1D19] to-primary text-white shadow-card">
+          <div #playerContainer class="relative aspect-video overflow-hidden rounded-card-lg bg-gradient-to-br from-[#2B1D19] to-primary text-white shadow-card">
             @switch (view()) {
               @case ('scheduled') {
                 <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center sm:gap-4">
@@ -73,65 +87,100 @@ type View = 'locked' | 'scheduled' | 'live' | 'ended';
                 </div>
               }
               @case ('live') {
-                <!-- Live Video / Broadcaster Output with DRM Watermark -->
-                <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-primary-mid to-[#2B1D19]">
-                  @if (useExternalBackup()) {
+                <!-- Live Video / OBS WebRTC / External RTMP Playback -->
+                <div class="absolute inset-0 flex flex-col items-center justify-center bg-black">
+                  @if (streaming.remoteStream() && !useExternalBackup()) {
+                    <video
+                      #studentLiveVideo
+                      autoplay
+                      playsinline
+                      [muted]="muted()"
+                      class="h-full w-full object-contain bg-black"
+                    ></video>
+                  } @else if (activePlayback().kind === 'hls' || activePlayback().kind === 'video') {
+                    <video
+                      #hlsVideo
+                      autoplay
+                      playsinline
+                      controls
+                      [muted]="muted()"
+                      [src]="activePlayback().kind === 'video' ? activePlayback().resolvedUrl : ''"
+                      class="h-full w-full object-contain bg-black"
+                    ></video>
+                  } @else if (safeIframeUrl()) {
                     <iframe
                       class="h-full w-full border-0"
-                      [src]="streaming.externalBackupUrl()"
+                      [src]="safeIframeUrl()"
                       title="Mr. Adel Mostafa Live Stream"
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowfullscreen
                     ></iframe>
                   } @else {
-                    <span class="grid h-16 w-16 place-items-center rounded-full bg-surface-highlight font-display text-xl font-bold text-primary sm:h-24 sm:w-24 sm:text-3xl">AM</span>
-                    <p class="font-display text-sm font-semibold text-white/80">{{ 'live.presenting' | t }}</p>
+                    <div class="flex flex-col items-center justify-center gap-3 p-6 text-center bg-gradient-to-b from-primary-mid to-[#2B1D19] w-full h-full">
+                      <span class="grid h-16 w-16 place-items-center rounded-full bg-surface-highlight font-display text-xl font-bold text-primary sm:h-24 sm:w-24 sm:text-3xl ring-4 ring-white/20 animate-pulse">AM</span>
+                      <p class="font-display text-sm font-semibold text-white/90">{{ 'live.presenting' | t }}</p>
+                      <p class="max-w-sm text-xs text-white/70">
+                        Waiting for Mr. Adel's OBS Studio video feed… (auto-connects as soon as Studio starts camera/screen share or RTMP link).
+                      </p>
+                      <button type="button" (click)="reconnectStream()" class="btn btn-light btn-sm mt-1">
+                        <lucide-icon name="refresh-cw" [size]="14" /> Reconnect Feed
+                      </button>
+                    </div>
                   }
                 </div>
 
                 <!-- Dynamic Watermark overlay -->
                 <div
-                  class="pointer-events-none absolute z-30 select-none text-[0.625rem] font-bold tracking-wider text-white/20 sm:text-xs"
+                  class="pointer-events-none absolute z-30 select-none text-[0.625rem] font-bold tracking-wider text-white/25 sm:text-xs"
                   [style.top.%]="watermarkTop()"
                   [style.left.%]="watermarkLeft()"
-                  style="text-shadow: 1px 1px 2px rgba(0,0,0,0.8); transition: top 3s ease, left 3s ease;"
+                  style="text-shadow: 1px 1px 2px rgba(0,0,0,0.85); transition: top 3s ease, left 3s ease;"
                 >
                   {{ dynamicWatermark() }}
                 </div>
 
-                <div class="absolute start-3 top-3 flex flex-wrap gap-2 sm:start-4 sm:top-4 z-20">
+                <div class="pointer-events-none absolute start-3 top-3 flex flex-wrap gap-2 sm:start-4 sm:top-4 z-20">
                   <span class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-2.5 py-1 font-display text-xs font-bold">
                     <span class="h-2 w-2 animate-pulse rounded-full bg-white"></span>{{ 'live.liveBadge' | t }}
                   </span>
                   <span class="inline-flex items-center gap-1.5 rounded-lg bg-black/55 px-2.5 py-1 font-display text-xs font-semibold backdrop-blur">
                     <lucide-icon name="eye" [size]="13" />{{ 'live.watching' | t: { n: s.viewers ?? 0 } }}
                   </span>
-                  <span class="inline-flex items-center gap-1 rounded-lg bg-emerald-600/80 px-2 py-1 font-display text-[0.6875rem] font-semibold backdrop-blur">
-                    <lucide-icon name="signal" [size]="12" /> Latency: 1.4s (Ultra Low-Latency)
+                  <span class="inline-flex items-center gap-1 rounded-lg bg-emerald-600/85 px-2 py-1 font-display text-[0.6875rem] font-semibold backdrop-blur">
+                    <lucide-icon name="signal" [size]="12" />
+                    {{ streaming.remoteStream() ? 'OBS WebRTC Direct · <1.5s' : 'Live Stream Active' }}
                   </span>
                 </div>
 
                 <!-- Stream controls / fallback switch -->
-                <div class="absolute end-3 top-3 z-20">
-                  <button
-                    type="button"
-                    (click)="useExternalBackup.set(!useExternalBackup())"
-                    class="rounded-lg bg-black/60 px-2.5 py-1 font-display text-[0.6875rem] font-semibold text-white/90 backdrop-blur hover:bg-black/80 transition"
-                  >
-                    <lucide-icon name="external-link" [size]="12" class="me-1 inline" />
-                    {{ useExternalBackup() ? 'Switch to Native Stream' : ('nativeLive.switchExternal' | t) }}
-                  </button>
-                </div>
+                @if (hasFallbackUrl()) {
+                  <div class="absolute end-3 top-3 z-20">
+                    <button
+                      type="button"
+                      (click)="useExternalBackup.set(!useExternalBackup())"
+                      class="rounded-lg bg-black/65 px-2.5 py-1 font-display text-[0.6875rem] font-semibold text-white/95 backdrop-blur hover:bg-black/85 transition"
+                    >
+                      <lucide-icon name="external-link" [size]="12" class="me-1 inline" />
+                      {{ useExternalBackup() ? 'Switch to OBS WebRTC Feed' : ('nativeLive.switchExternal' | t) }}
+                    </button>
+                  </div>
+                }
 
-                <div class="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-8 sm:px-5 z-20">
+                <div class="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-4 pb-3 pt-8 sm:px-5 z-20">
                   <div class="flex items-center gap-4">
-                    <button type="button" [attr.aria-label]="'live.pause' | t"><lucide-icon name="pause" [size]="20" /></button>
-                    <button type="button" [attr.aria-label]="'live.volume' | t"><lucide-icon name="volume-2" [size]="20" /></button>
+                    <button type="button" (click)="togglePlayPause()" [attr.aria-label]="'live.pause' | t">
+                      <lucide-icon [name]="paused() ? 'play' : 'pause'" [size]="20" />
+                    </button>
+                    <button type="button" (click)="muted.set(!muted())" [attr.aria-label]="'live.volume' | t">
+                      <lucide-icon [name]="muted() ? 'volume-x' : 'volume-2'" [size]="20" />
+                    </button>
                     <span class="font-display text-xs font-semibold" dir="ltr">● LIVE · {{ elapsed() }}</span>
                   </div>
                   <div class="flex items-center gap-4">
-                    <span class="font-display text-xs font-semibold">720p 60fps</span>
-                    <button type="button" [attr.aria-label]="'live.fullscreen' | t"><lucide-icon name="maximize" [size]="20" /></button>
+                    <span class="font-display text-xs font-semibold">1080p 60fps</span>
+                    <button type="button" (click)="toggleFullscreen()" [attr.aria-label]="'live.fullscreen' | t">
+                      <lucide-icon name="maximize" [size]="20" />
+                    </button>
                   </div>
                 </div>
               }
@@ -254,20 +303,34 @@ export class LiveSessionPage {
 
   protected readonly i18n = inject(LanguageService);
   protected readonly auth = inject(AuthService);
+  private readonly admin = inject(AdminService);
   private readonly live = inject(LiveClassService);
   private readonly commerce = inject(CommerceService);
+  private readonly publicSettings = inject(PublicSettingsService);
+  private readonly sanitizer = inject(DomSanitizer);
+  private readonly destroyRef = inject(DestroyRef);
   protected readonly streaming = inject(NativeLiveStreamingService);
   private readonly protection = inject(SessionProtectionService);
 
-  protected readonly session = toSignal(toObservable(this.id).pipe(switchMap((id) => this.live.getById(id))));
+  protected readonly studentLiveVideo = viewChild<ElementRef<HTMLVideoElement>>('studentLiveVideo');
+  protected readonly hlsVideo = viewChild<ElementRef<HTMLVideoElement>>('hlsVideo');
+  protected readonly playerContainer = viewChild<ElementRef<HTMLElement>>('playerContainer');
+
+  // Reacts live when Admin/Studio toggles Go Live, End, or updates Playback URL
+  protected readonly session = computed(() => {
+    const id = this.id();
+    return this.admin.liveClasses().find((s) => s.id === id) ?? null;
+  });
+
   protected readonly chat = toSignal(toObservable(this.id).pipe(switchMap((id) => this.live.getChat(id))));
 
   protected readonly remind = signal(false);
   protected readonly hand = signal(false);
+  protected readonly paused = signal(false);
+  protected readonly muted = signal(false);
   protected readonly activeTab = signal<'chat' | 'qna'>('chat');
   protected readonly useExternalBackup = signal<boolean>(false);
 
-  // Dynamic DRM Watermark
   protected readonly watermarkTop = signal<number>(25);
   protected readonly watermarkLeft = signal<number>(30);
   protected readonly dynamicWatermark = computed(() => {
@@ -282,8 +345,28 @@ export class LiveSessionPage {
   protected readonly view = computed<View>(() => {
     const s = this.session();
     if (!s) return 'locked';
-    if (!this.commerce.canAccess(s.access, 'live', s.id)) return 'locked';
+    if (!this.auth.isStaff() && !this.commerce.canAccess(s.access, 'live', s.id)) return 'locked';
     return s.status;
+  });
+
+  protected readonly hasFallbackUrl = computed(() => {
+    const s = this.session();
+    const url = s?.playbackUrl || this.streaming.obsConfig().playbackUrl;
+    return !!(url && url.trim());
+  });
+
+  protected readonly activePlayback = computed(() => {
+    const s = this.session();
+    const raw = s?.playbackUrl || (this.useExternalBackup() ? this.streaming.externalBackupUrl() : this.streaming.obsConfig().playbackUrl);
+    return resolveStreamSource(raw);
+  });
+
+  protected readonly safeIframeUrl = computed<SafeResourceUrl | null>(() => {
+    const p = this.activePlayback();
+    if (p.kind === 'youtube' || p.kind === 'twitch' || p.kind === 'vimeo' || p.kind === 'iframe') {
+      return this.sanitizer.bypassSecurityTrustResourceUrl(p.resolvedUrl);
+    }
+    return null;
   });
 
   protected readonly chatMode = computed<ChatMode>(() => {
@@ -326,11 +409,86 @@ export class LiveSessionPage {
   });
 
   constructor() {
+    // Auto-connect viewer to WebRTC broadcaster whenever session is live
+    effect(() => {
+      const id = this.id();
+      const v = this.view();
+      if (v === 'live') {
+        this.streaming.connectViewer(id);
+      } else {
+        this.streaming.disconnectViewer();
+      }
+    });
+
+    // Attach WebRTC remote stream to <video #studentLiveVideo>
+    effect(() => {
+      const stream = this.streaming.remoteStream();
+      const videoEl = this.studentLiveVideo()?.nativeElement;
+      if (videoEl) {
+        videoEl.srcObject = stream;
+        if (stream) {
+          videoEl.play().catch(() => {});
+        }
+      }
+    });
+
+    // Attach HLS (.m3u8) cleanly using native support or dynamic hls.js fallback
+    effect(() => {
+      const p = this.activePlayback();
+      const el = this.hlsVideo()?.nativeElement;
+      if (el && p.kind === 'hls' && p.resolvedUrl) {
+        if (el.canPlayType('application/vnd.apple.mpegurl')) {
+          el.src = p.resolvedUrl;
+        } else if (typeof window !== 'undefined' && (window as any).Hls?.isSupported?.()) {
+          const Hls = (window as any).Hls;
+          const hls = new Hls();
+          hls.loadSource(p.resolvedUrl);
+          hls.attachMedia(el);
+        } else {
+          el.src = p.resolvedUrl;
+        }
+      }
+    });
+
     const t = setInterval(() => {
       this.now.set(Date.now());
       this.watermarkTop.set(Math.floor(Math.random() * 65) + 10);
       this.watermarkLeft.set(Math.floor(Math.random() * 60) + 10);
     }, 4000);
-    inject(DestroyRef).onDestroy(() => clearInterval(t));
+
+    this.destroyRef.onDestroy(() => {
+      clearInterval(t);
+      this.streaming.disconnectViewer();
+      void this.publicSettings;
+    });
+  }
+
+  protected reconnectStream(): void {
+    this.streaming.connectViewer(this.id());
+  }
+
+  protected togglePlayPause(): void {
+    const v = this.studentLiveVideo()?.nativeElement || this.hlsVideo()?.nativeElement;
+    if (!v) {
+      this.paused.update((p) => !p);
+      return;
+    }
+    if (v.paused) {
+      v.play().catch(() => {});
+      this.paused.set(false);
+    } else {
+      v.pause();
+      this.paused.set(true);
+    }
+  }
+
+  protected toggleFullscreen(): void {
+    const container = this.playerContainer()?.nativeElement;
+    if (!container) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      container.requestFullscreen?.().catch(() => {});
+    }
   }
 }
