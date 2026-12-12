@@ -44,7 +44,7 @@ import { LogoComponent } from '../ui/logo.component';
         <div>
           <h3 class="font-display text-base font-bold">{{ 'footer.academy' | t }}</h3>
           <ul class="mt-4 space-y-3 text-sm">
-            <li><a href="#" class="text-ink-body hover:text-ink">{{ 'footer.placementTest' | t }}</a></li>
+            <li><a routerLink="/placement" class="text-ink-body hover:text-ink">{{ 'footer.placementTest' | t }}</a></li>
             <li><a href="#" class="text-ink-body hover:text-ink">{{ 'footer.methodology' | t }}</a></li>
             <li><a href="#" class="text-ink-body hover:text-ink">{{ 'footer.privacy' | t }}</a></li>
             <li><a href="#" class="text-ink-body hover:text-ink">{{ 'footer.terms' | t }}</a></li>

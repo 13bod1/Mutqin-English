@@ -104,7 +104,8 @@
 <!-- Player preview -->
 <section id="main-player" class="container-page pt-12">
   @if (activeFeatured(); as f) {
-    <app-lecture-player [lecture]="f" [allLectures]="lectures() || []" (lectureSelect)="playLecture($event)" />
+    <app-lecture-player #player [lecture]="f" [allLectures]="lectures() || []" (lectureSelect)="playLecture($event)" (timeChange)="playerCurrentSec.set($event)" />
+    <app-lecture-discussion [lectureId]="f.id || 'featured'" [lectureTitle]="f.title" [currentSec]="playerCurrentSec()" (seekRequest)="player.seekTo($event)" />
   } @else {
     <div class="aspect-video animate-pulse rounded-card-lg bg-surface-tint3"></div>
   }

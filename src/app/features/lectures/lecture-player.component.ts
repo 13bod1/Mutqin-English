@@ -18,8 +18,10 @@ import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { FeaturedLecture, Lecture, TranscriptItem } from '../../core/models/lecture';
 import { LectureBookmarkNote, LectureNotesService } from '../../core/services/lecture-notes.service';
+import { LectureAnalyticsService } from '../../core/services/lecture-analytics.service';
 import { PdfNotesService } from '../../core/services/pdf-notes.service';
 import { SessionProtectionService } from '../../core/services/session-protection.service';
+import { StudyStreakService } from '../../core/services/study-streak.service';
 
 type Quality = '360p' | '720p' | '1080p';
 type PlayerTab = 'transcript' | 'notes' | 'playlist';
@@ -451,9 +453,12 @@ export class LecturePlayerComponent implements OnInit {
   readonly lecture = input.required<FeaturedLecture>();
   readonly allLectures = input<Lecture[]>([]);
   readonly lectureSelect = output<Lecture>();
+  readonly timeChange = output<number>();
 
   private readonly pdfNotes = inject(PdfNotesService);
   private readonly lectureNotesService = inject(LectureNotesService);
+  private readonly lectureAnalytics = inject(LectureAnalyticsService);
+  private readonly studyStreak = inject(StudyStreakService);
   protected readonly i18n = inject(LanguageService);
   private readonly protection = inject(SessionProtectionService);
   private readonly auth = inject(AuthService);
@@ -566,10 +571,10 @@ export class LecturePlayerComponent implements OnInit {
         e.preventDefault();
         e.stopPropagation();
         this.triggerSecurityBlackout('Screen capture shortcut detected (' + (e.key || 'PrintScreen') + ').');
-        
+
         // Clean clipboard
         if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText('⚠️ محتوى منصة مستر عادل مصطفى محمي بحقوق الطبع والنشر. تسجيل وتصوير الشاشة محظور تماماً.').catch(() => {});
+          navigator.clipboard.writeText('⚠️ محتوى منصة مستر عادل مصطفى محمي بحقوق الطبع والنشر. تسجيل وتصوير الشاشة محظور تماماً.').catch(() => { });
         }
       }
     };
@@ -588,7 +593,7 @@ export class LecturePlayerComponent implements OnInit {
           this.triggerSecurityBlackout('In-browser screen sharing or recording attempt blocked.');
           throw new DOMException('Screen recording is strictly prohibited during lecture playback.', 'NotAllowedError');
         };
-      } catch {}
+      } catch { }
     }
 
     this.destroyRef.onDestroy(() => {
@@ -630,7 +635,7 @@ export class LecturePlayerComponent implements OnInit {
     if (v) {
       v.src = this.signedVideoUrl();
       v.load();
-      v.play().then(() => this.playing.set(true)).catch(() => {});
+      v.play().then(() => this.playing.set(true)).catch(() => { });
     }
   }
 
@@ -664,10 +669,26 @@ export class LecturePlayerComponent implements OnInit {
         return;
       }
 
-      v.play().then(() => this.playing.set(true)).catch(() => {});
+      this.lectureAnalytics.recordPlayerEvent(
+        this.lecture().id || 'featured',
+        this.currentTime(),
+        this.duration() || this.lecture().durationSec,
+        'view'
+      );
+      this.studyStreak.logActivity('lecture', 5, {
+        en: 'Watched recorded lecture',
+        ar: 'مشاهدة محاضرة مسجلة',
+      });
+      v.play().then(() => this.playing.set(true)).catch(() => { });
     } else {
       v.pause();
       this.playing.set(false);
+      this.lectureAnalytics.recordPlayerEvent(
+        this.lecture().id || 'featured',
+        this.currentTime(),
+        this.duration() || this.lecture().durationSec,
+        'pause'
+      );
     }
   }
 
@@ -690,7 +711,10 @@ export class LecturePlayerComponent implements OnInit {
 
   protected onTimeUpdate(): void {
     const v = this.videoRef()?.nativeElement;
-    if (v) this.currentTime.set(v.currentTime);
+    if (v) {
+      this.currentTime.set(v.currentTime);
+      this.timeChange.emit(v.currentTime);
+    }
   }
 
   protected onLoadedMetadata(): void {
@@ -713,13 +737,22 @@ export class LecturePlayerComponent implements OnInit {
     this.currentTime.set(v.currentTime);
   }
 
-  protected seekTo(sec: number): void {
+  seekTo(sec: number): void {
     const v = this.videoRef()?.nativeElement;
     if (!v) return;
+    if (sec < this.currentTime()) {
+      this.lectureAnalytics.recordPlayerEvent(
+        this.lecture().id || 'featured',
+        sec,
+        this.duration() || this.lecture().durationSec,
+        'replay'
+      );
+    }
     v.currentTime = sec;
     this.currentTime.set(sec);
+    this.timeChange.emit(sec);
     if (v.paused) {
-      v.play().then(() => this.playing.set(true)).catch(() => {});
+      v.play().then(() => this.playing.set(true)).catch(() => { });
     }
   }
 
@@ -741,9 +774,9 @@ export class LecturePlayerComponent implements OnInit {
     const v = this.videoRef()?.nativeElement;
     if (!v) return;
     if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+      document.exitFullscreen().catch(() => { });
     } else {
-      v.requestFullscreen?.().catch(() => {});
+      v.requestFullscreen?.().catch(() => { });
     }
   }
 

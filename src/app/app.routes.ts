@@ -16,6 +16,7 @@ export const routes: Routes = [
       { path: 'payments', title: 'titles.admin.payments', canMatch: [adminGuard], loadComponent: () => import('./features/admin/payments.page').then((m) => m.AdminPaymentsPage) },
       { path: 'announcements', title: 'titles.admin.announcements', loadComponent: () => import('./features/admin/announcements.page').then((m) => m.AdminAnnouncementsPage) },
       { path: 'metrics', title: 'titles.admin.metrics', canMatch: [adminGuard], loadComponent: () => import('./features/admin/metrics.page').then((m) => m.AdminMetricsPage) },
+      { path: 'analytics', title: 'titles.admin.analytics', canMatch: [adminGuard], loadComponent: () => import('./features/admin/analytics.page').then((m) => m.AdminAnalyticsPage) },
       { path: 'settings', title: 'titles.admin.settings', canMatch: [adminGuard], loadComponent: () => import('./features/admin/settings.page').then((m) => m.AdminSettingsPage) },
     ],
   },
@@ -99,6 +100,21 @@ export const routes: Routes = [
         path: 'calendar',
         title: 'titles.calendar',
         loadComponent: () => import('./features/calendar/calendar.page').then((m) => m.CalendarPage),
+      },
+      {
+        path: 'flashcards',
+        title: 'titles.flashcards',
+        loadComponent: () => import('./features/practice/flashcards.page').then((m) => m.FlashcardsPage),
+      },
+      {
+        path: 'speaking',
+        title: 'titles.speaking',
+        loadComponent: () => import('./features/practice/speaking.page').then((m) => m.SpeakingPage),
+      },
+      {
+        path: 'placement',
+        title: 'titles.placement',
+        loadComponent: () => import('./features/practice/placement.page').then((m) => m.PlacementPage),
       },
       {
         path: 'guardian/report/:token',

@@ -269,6 +269,7 @@ export const EN_S2 = {
       payments: 'Payments',
       announcements: 'Announcements',
       metrics: 'Assistant Metrics',
+      analytics: 'Lecture Analytics',
       settings: 'Settings',
     },
     more: 'More actions',

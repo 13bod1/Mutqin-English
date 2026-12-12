@@ -273,6 +273,7 @@ export const AR_S2: Dictionary<typeof EN_S2> = {
       payments: 'المدفوعات',
       announcements: 'الإعلانات',
       metrics: 'أداء المساعدين',
+      analytics: 'تحليلات المحاضرات',
       settings: 'الإعدادات',
     },
     more: 'إجراءات أخرى',

@@ -28,6 +28,40 @@
 
 <!-- Module library -->
 <section class="container-page py-14 md:py-16">
+  <!-- Interactive Practice Lab Quick-Access Strip (PBI-29, PBI-30, PBI-31) -->
+  <div class="mb-12 grid gap-4 md:grid-cols-3">
+    <a routerLink="/flashcards" class="card flex items-center gap-4 p-5 border border-line/70 transition hover:border-primary/50 hover:shadow-lift">
+      <span class="grid h-12 w-12 shrink-0 place-items-center rounded-card bg-surface-tint text-primary">
+        <lucide-icon name="layers" [size]="22" />
+      </span>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-display text-base font-bold text-ink">{{ i18n.lang() === 'ar' ? 'بطاقات المفردات الذكية' : 'Vocabulary Flashcards' }}</h2>
+        <p class="text-xs text-ink-body">{{ i18n.lang() === 'ar' ? 'تكرار متباعد ذكي SM-2' : 'Smart SM-2 spaced repetition' }}</p>
+      </div>
+      <lucide-icon name="arrow-right" [size]="16" class="text-primary flip-rtl" />
+    </a>
+    <a routerLink="/speaking" class="card flex items-center gap-4 p-5 border border-line/70 transition hover:border-primary/50 hover:shadow-lift">
+      <span class="grid h-12 w-12 shrink-0 place-items-center rounded-card bg-gold-soft text-gold-dark">
+        <lucide-icon name="mic" [size]="22" />
+      </span>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-display text-base font-bold text-ink">{{ i18n.lang() === 'ar' ? 'معمل التحدث والنطق' : 'Speaking Practice Lab' }}</h2>
+        <p class="text-xs text-ink-body">{{ i18n.lang() === 'ar' ? 'سجّل صوتك واحصل على تقييم فوري' : 'Record answers & instant feedback' }}</p>
+      </div>
+      <lucide-icon name="arrow-right" [size]="16" class="text-primary flip-rtl" />
+    </a>
+    <a routerLink="/placement" class="card flex items-center gap-4 p-5 border border-line/70 transition hover:border-primary/50 hover:shadow-lift">
+      <span class="grid h-12 w-12 shrink-0 place-items-center rounded-card bg-success-soft text-success">
+        <lucide-icon name="target" [size]="22" />
+      </span>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-display text-base font-bold text-ink">{{ i18n.lang() === 'ar' ? 'اختبار تحديد المستوى' : 'English Placement Test' }}</h2>
+        <p class="text-xs text-ink-body">{{ i18n.lang() === 'ar' ? 'اعرف مستواك (A2–C1) والمسار الأنسب' : '12-question CEFR & stage diagnostic' }}</p>
+      </div>
+      <lucide-icon name="arrow-right" [size]="16" class="text-primary flip-rtl" />
+    </a>
+  </div>
+
   <div class="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
     <app-section-header align="start" [eyebrow]="'quizzes.library.eyebrow' | t" [title]="'quizzes.library.title' | t"
       [subtitle]="'quizzes.library.subtitle' | t" />

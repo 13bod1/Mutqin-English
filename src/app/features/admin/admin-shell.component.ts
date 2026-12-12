@@ -102,6 +102,7 @@ export class AdminShellComponent {
     { path: '/admin/payments', key: 'admin.nav.payments', icon: 'receipt' },
     { path: '/admin/announcements', key: 'admin.nav.announcements', icon: 'megaphone' },
     { path: '/admin/metrics', key: 'admin.nav.metrics', icon: 'chart-column' },
+    { path: '/admin/analytics', key: 'admin.nav.analytics', icon: 'trending-up' },
     { path: '/admin/settings', key: 'admin.nav.settings', icon: 'settings' },
   ];
 

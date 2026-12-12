@@ -44,7 +44,7 @@
       <h1 class="h-display mt-6">{{ 'landing.hero.title' | t }}</h1>
       <p class="mt-5 max-w-2xl text-lg leading-8 text-ink-body">{{ 'landing.hero.subtitle' | t }}</p>
 
-      <div class="mt-8 flex flex-col gap-3 sm:flex-row">
+      <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <a routerLink="/signup" class="btn btn-primary btn-lg">
           {{ 'landing.hero.getStarted' | t }}
           <lucide-icon name="arrow-right" [size]="16" class="flip-rtl" />
@@ -53,6 +53,10 @@
           <lucide-icon name="circle-play" [size]="18" />
           {{ 'landing.hero.watchFree' | t }}
         </button>
+        <a routerLink="/placement" class="btn btn-soft btn-lg">
+          <lucide-icon name="target" [size]="18" class="text-primary" />
+          {{ 'footer.placementTest' | t }}
+        </a>
       </div>
 
       <div class="mt-8 flex items-center gap-4 border-t border-line/70 pt-6">

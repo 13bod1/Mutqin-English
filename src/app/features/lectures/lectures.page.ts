@@ -10,6 +10,7 @@ import { AcademicStage, DurationBucket, FeaturedLecture, Lecture, LectureFilters
 import { CtaBannerComponent } from '../../shared/ui/cta-banner.component';
 import { SectionHeaderComponent } from '../../shared/ui/section-header.component';
 import { LectureCardComponent } from './lecture-card.component';
+import { LectureDiscussionComponent } from './lecture-discussion.component';
 import { LecturePlayerComponent } from './lecture-player.component';
 
 type SortKey = 'curriculum' | 'shortest' | 'longest';
@@ -19,7 +20,7 @@ const PAGE_SIZE = 6;
   selector: 'app-lectures',
   imports: [
     FormsModule, RouterLink, LucideAngularModule, TranslatePipe, LocalizePipe,
-    CtaBannerComponent, SectionHeaderComponent, LectureCardComponent, LecturePlayerComponent,
+    CtaBannerComponent, SectionHeaderComponent, LectureCardComponent, LecturePlayerComponent, LectureDiscussionComponent,
   ],
   templateUrl: './lectures.page.html',
 })
@@ -31,6 +32,7 @@ export class LecturesPage {
   protected readonly continueWatching = toSignal(this.lectureService.getContinueWatching(), { initialValue: [] });
   protected readonly featured = toSignal(this.lectureService.getFeaturedLecture());
   protected readonly selectedLecture = signal<FeaturedLecture | null>(null);
+  protected readonly playerCurrentSec = signal(0);
 
   protected readonly activeFeatured = computed<FeaturedLecture | undefined>(() => {
     return this.selectedLecture() ?? this.featured();

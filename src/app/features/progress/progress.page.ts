@@ -13,9 +13,12 @@ import { GuardianContact } from '../../core/models/sprint3';
 import { BadgeIcon, SkillKey, SkillLevel } from '../../core/models/progress';
 import { GuardianReportService } from '../../core/services/guardian-report.service';
 import { CertificateAward, CertificateService } from '../../core/services/certificate.service';
+import { FlashcardsService } from '../../core/services/flashcards.service';
 import { MistakeNotebookService } from '../../core/services/mistake-notebook.service';
+import { PlacementTestService } from '../../core/services/placement-test.service';
 import { PwaNotificationService } from '../../core/services/pwa-notification.service';
 import { StudyCalendarService } from '../../core/services/study-calendar.service';
+import { StudyStreakService } from '../../core/services/study-streak.service';
 import { AvatarComponent } from '../../shared/ui/avatar.component';
 import { CtaBannerComponent } from '../../shared/ui/cta-banner.component';
 import { ProgressRingComponent } from '../../shared/ui/progress-ring.component';
@@ -48,7 +51,11 @@ export class ProgressPage {
   protected readonly certificatesService = inject(CertificateService);
   protected readonly studyCalendar = inject(StudyCalendarService);
   protected readonly mistakeNotebook = inject(MistakeNotebookService);
+  protected readonly studyStreak = inject(StudyStreakService);
+  protected readonly flashcards = inject(FlashcardsService);
+  protected readonly placement = inject(PlacementTestService);
 
+  protected readonly goalPresets = [15, 30, 45, 60];
   protected readonly sharedCertId = signal<string | null>(null);
 
   protected readonly certificates = computed<CertificateAward[]>(() => {
@@ -128,6 +135,13 @@ export class ProgressPage {
     if (!r) return '';
     return this.i18n.t('progress.cta.text', { xp: r.gap, name: this.i18n.pick(r.entry.name), rank: r.entry.rank });
   });
+
+  protected logQuickStudy(): void {
+    this.studyStreak.logActivity('lecture', 10, {
+      en: 'Self-study revision check-in',
+      ar: 'تسجيل 10 دقائق مراجعة ذاتية',
+    });
+  }
 
   protected downloadCertificate(award: CertificateAward): void {
     const p = this.profile();

@@ -5,6 +5,7 @@ import { QUIZ_MODULES_MOCK, QUIZ_QUESTIONS_MOCK } from '../mock/quizzes.mock';
 import { QuizModule, QuizQuestion, QuizResult } from '../models/quiz';
 import { SupabaseService } from '../supabase/supabase.service';
 import { MistakeNotebookService } from '../services/mistake-notebook.service';
+import { StudyStreakService } from '../services/study-streak.service';
 import { ProgressService } from './progress.service';
 
 /** Detect PostgREST / Supabase auth and permission errors */
@@ -32,6 +33,7 @@ export class QuizService {
   private readonly supabase = inject(SupabaseService);
   private readonly progress = inject(ProgressService);
   private readonly mistakes = inject(MistakeNotebookService);
+  private readonly streak = inject(StudyStreakService);
 
   /** GET /api/quizzes */
   getModules(): Observable<QuizModule[]> {
@@ -123,6 +125,10 @@ export class QuizService {
     if (correct > 0) xpEarned += 25;           // Completion bonus
 
     this.mistakes.recordQuizReview(module, review);
+    this.streak.logActivity('quiz', 8, {
+      en: `Completed quiz "${module.title.en}" (${percent}%)`,
+      ar: `إتمام اختبار "${module.title.ar}" (${percent}%)`,
+    });
 
     this.progress.recordQuizResult(module.id, correct, questions.length, percent, xpEarned)
       .then(xp => {
