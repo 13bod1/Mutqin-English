@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
@@ -9,8 +9,9 @@ import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { AdminPayment, AdminStudent } from '../../core/models/admin';
 import { LiveClass } from '../../core/models/live';
+import { LiveComment, LiveCommentsService } from '../../core/services/live-comments.service';
 
-type AssistantTab = 'receipts' | 'attendance' | 'qa' | 'announcements' | 'boundaries';
+type AssistantTab = 'receipts' | 'liveComments' | 'attendance' | 'qa' | 'announcements' | 'boundaries';
 
 interface StudentQuestion {
   id: string;
@@ -168,6 +169,10 @@ interface StudentQuestion {
             <lucide-icon name="receipt" [size]="16" class="inline me-1.5" />
             {{ i18n.lang() === 'ar' ? 'مراجعة الإيصالات' : 'Receipts Review' }} ({{ admin.pendingCount() }})
           </button>
+          <button type="button" role="tab" [class.seg-on]="tab() === 'liveComments'" (click)="tab.set('liveComments')">
+            <lucide-icon name="radio" [size]="16" class="inline me-1.5" [class.text-red-600]="liveNowSessions().length > 0" />
+            {{ i18n.lang() === 'ar' ? 'تعليقات البث المباشر' : 'Live Comments' }} ({{ pendingLiveCommentsCount() }})
+          </button>
           <button type="button" role="tab" [class.seg-on]="tab() === 'attendance'" (click)="tab.set('attendance')">
             <lucide-icon name="clipboard-check" [size]="16" class="inline me-1.5" />
             {{ i18n.lang() === 'ar' ? 'حضور الجلسات' : 'Live Attendance' }}
@@ -301,6 +306,189 @@ interface StudentQuestion {
                 </tbody>
               </table>
             </div>
+          </div>
+        }
+
+        <!-- TAB 1B: LIVE COMMENTS & MODERATION -->
+        @if (tab() === 'liveComments') {
+          <div class="card p-5 sm:p-6 space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 class="font-display text-lg font-bold text-ink">
+                    {{ i18n.lang() === 'ar' ? 'إدارة واعتماد تعليقات البث المباشر' : 'Live Stream Comments & Approval' }}
+                  </h2>
+                  @if (liveNowSessions().length > 0) {
+                    <span class="tag tone-danger">
+                      <span class="h-2 w-2 animate-pulse rounded-full bg-red-600"></span>
+                      {{ i18n.lang() === 'ar' ? 'بث مباشر الآن' : 'LIVE NOW' }}
+                    </span>
+                  }
+                </div>
+                <p class="text-xs text-ink-muted">
+                  {{ i18n.lang() === 'ar'
+                    ? 'شاهد تعليقات الطلاب فورًا أثناء البث المباشر، واعتمدها لتظهر للطلاب، واكتب تعليقاتك وردودك كمساعد للمعلم'
+                    : 'See incoming student comments in real time, approve them so everyone sees them, and post Assistant replies' }}
+                </p>
+              </div>
+
+              @if (moderatedSession(); as ms) {
+                <div class="flex flex-wrap items-center gap-2">
+                  <a [routerLink]="['/live', ms.id, 'studio']" class="btn btn-primary btn-sm">
+                    <lucide-icon name="radio" [size]="14" class="me-1" />
+                    {{ i18n.lang() === 'ar' ? 'فتح استوديو البث' : 'Open Live Studio' }}
+                  </a>
+                  <a [routerLink]="['/live', ms.id]" class="btn btn-soft btn-sm">
+                    <lucide-icon name="external-link" [size]="14" class="me-1" />
+                    {{ i18n.lang() === 'ar' ? 'عرض صفحة الحصة' : 'View Session' }}
+                  </a>
+                </div>
+              }
+            </div>
+
+            <!-- Session Selector -->
+            @if (admin.liveClasses().length > 0) {
+              <div class="flex flex-wrap gap-2">
+                @for (cls of admin.liveClasses(); track cls.id) {
+                  <button
+                    type="button"
+                    (click)="selectedLiveModerationId.set(cls.id)"
+                    class="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition"
+                    [class]="(moderatedSession().id === cls.id)
+                      ? 'border-primary bg-primary text-white'
+                      : 'border-line bg-surface-page text-ink-body hover:text-ink'"
+                  >
+                    @if (cls.status === 'live') {
+                      <span class="h-2 w-2 rounded-full bg-red-500 animate-pulse"></span>
+                    }
+                    <span>{{ cls.title | loc }}</span>
+                  </button>
+                }
+              </div>
+            }
+
+            @if (moderatedSession(); as ms) {
+              <!-- Assistant Quick Comment Composer -->
+              <form (ngSubmit)="postAssistantLiveComment()" class="rounded-card-lg border border-primary/25 bg-primary/5 p-4 space-y-2.5">
+                <label class="block text-xs font-bold text-ink">
+                  {{ i18n.lang() === 'ar' ? 'إضافة تعليق أو تنبيه في الشات المباشر (يظهر فورًا للجميع):' : 'Post a live comment as Assistant (appears immediately to Teacher & Students):' }}
+                </label>
+                <div class="flex gap-2">
+                  <input
+                    type="text"
+                    [(ngModel)]="assistantLiveCommentDraft"
+                    name="assistantLiveCommentDraft"
+                    maxlength="300"
+                    [placeholder]="i18n.lang() === 'ar' ? 'اكتب تعليقًا أو توضيحًا للطلاب...' : 'Type an announcement or reply for the live stream chat...'"
+                    class="input h-10 text-xs flex-1"
+                  />
+                  <button type="submit" [disabled]="!assistantLiveCommentDraft.trim()" class="btn btn-primary btn-sm">
+                    <lucide-icon name="send" [size]="14" class="me-1 flip-rtl" />
+                    {{ i18n.lang() === 'ar' ? 'نشر التعليق' : 'Post Comment' }}
+                  </button>
+                </div>
+              </form>
+
+              <!-- Pending Comments Queue -->
+              <div class="space-y-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="font-display text-sm font-bold text-ink">
+                    {{ i18n.lang() === 'ar' ? 'تعليقات الطلاب بانتظار الموافقة' : 'Pending Student Comments' }}
+                    ({{ moderationPendingComments().length }})
+                  </h3>
+                </div>
+
+                @if (moderationPendingComments().length === 0) {
+                  <div class="rounded-card border border-line bg-surface-page p-5 text-center text-xs text-ink-muted">
+                    {{ i18n.lang() === 'ar'
+                      ? 'لا توجد تعليقات معلقة حاليًا لهذه الحصة. عند إرسال أي طالب لتعليق أثناء البث سيظهر هنا فورًا.'
+                      : 'No pending comments right now. Any comment sent by a student during the live session appears here immediately.' }}
+                  </div>
+                } @else {
+                  <div class="space-y-2.5">
+                    @for (c of moderationPendingComments(); track c.id) {
+                      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-card-lg border border-amber-300 bg-amber-50/70 p-3.5">
+                        <div class="space-y-1 min-w-0">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="grid h-6 w-6 place-items-center rounded-full bg-amber-200 font-display text-[0.625rem] font-bold text-amber-950">
+                              {{ c.initials }}
+                            </span>
+                            <span class="font-display text-xs font-bold text-ink">{{ c.author }}</span>
+                            <span class="tag tone-warning text-[0.625rem]">
+                              {{ i18n.lang() === 'ar' ? 'بانتظار الموافقة' : 'Pending Approval' }}
+                            </span>
+                            <span class="text-[0.6875rem] text-ink-muted">{{ c.at | date: 'h:mm a' : 'Africa/Cairo' : i18n.lang() }}</span>
+                          </div>
+                          <p class="text-sm text-ink-body break-words" dir="auto">{{ c.text }}</p>
+                        </div>
+
+                        <div class="flex shrink-0 items-center gap-2">
+                          <button type="button" (click)="approveLiveComment(ms.id, c.id)"
+                            class="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition">
+                            <lucide-icon name="check" [size]="13" />
+                            {{ i18n.lang() === 'ar' ? 'موافقة ونشر' : 'Approve' }}
+                          </button>
+                          <button type="button" (click)="hideLiveComment(ms.id, c.id)"
+                            class="inline-flex items-center gap-1 rounded-full border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-danger hover:bg-red-50 transition">
+                            <lucide-icon name="eye-off" [size]="13" />
+                            {{ i18n.lang() === 'ar' ? 'إخفاء' : 'Hide' }}
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+
+              <!-- Approved & Staff Comments Feed -->
+              <div class="pt-3 border-t border-line space-y-3">
+                <h3 class="font-display text-sm font-bold text-ink">
+                  {{ i18n.lang() === 'ar' ? 'التعليقات المنشورة والمعتمدة' : 'Approved & Published Comments' }}
+                  ({{ moderationApprovedComments().length }})
+                </h3>
+                @if (moderationApprovedComments().length === 0) {
+                  <p class="text-xs text-ink-muted">
+                    {{ i18n.lang() === 'ar' ? 'لا توجد تعليقات معتمدة بعد.' : 'No approved comments published yet.' }}
+                  </p>
+                } @else {
+                  <div class="space-y-2">
+                    @for (c of moderationApprovedComments(); track c.id) {
+                      <div class="flex items-start justify-between gap-3 rounded-card border border-line bg-white p-3"
+                        [class.bg-gold-soft]="c.pinned">
+                        <div class="min-w-0 space-y-1">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-display text-xs font-bold text-ink">{{ c.author }}</span>
+                            @if (c.authorRole === 'admin') {
+                              <span class="tag bg-primary text-white text-[0.625rem]">{{ 'live.chat.teacher' | t }}</span>
+                            } @else if (c.authorRole === 'assistant') {
+                              <span class="tag bg-amber-600 text-white text-[0.625rem]">{{ 'live.chat.assistant' | t }}</span>
+                            } @else {
+                              <span class="tag tone-success text-[0.625rem]">
+                                {{ i18n.lang() === 'ar' ? 'معتمد' : 'Approved' }}
+                                @if (c.approvedBy) { · {{ c.approvedBy }} }
+                              </span>
+                            }
+                            @if (c.pinned) {
+                              <span class="tag bg-gold text-white text-[0.625rem]">{{ 'live.chat.pinned' | t }}</span>
+                            }
+                            <span class="text-[0.6875rem] text-ink-muted">{{ c.at | date: 'h:mm a' : 'Africa/Cairo' : i18n.lang() }}</span>
+                          </div>
+                          <p class="text-xs text-ink-body break-words" dir="auto">{{ c.text }}</p>
+                        </div>
+                        <div class="flex shrink-0 items-center gap-1">
+                          <button type="button" (click)="pinLiveComment(ms.id, c.id)" class="btn-icon h-7 w-7" [title]="'live.chat.pin' | t">
+                            <lucide-icon name="pin" [size]="13" />
+                          </button>
+                          <button type="button" (click)="deleteLiveComment(ms.id, c.id)" class="btn-icon h-7 w-7 text-danger" [title]="'live.chat.delete' | t">
+                            <lucide-icon name="trash-2" [size]="13" />
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            }
           </div>
         }
 
@@ -643,10 +831,13 @@ export class AssistantPage {
   protected readonly admin = inject(AdminService);
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(LanguageService);
+  private readonly liveComments = inject(LiveCommentsService);
   private readonly router = inject(Router);
 
   protected readonly tab = signal<AssistantTab>('receipts');
   protected readonly selectedClassId = signal<string>('c1');
+  protected readonly selectedLiveModerationId = signal<string | null>(null);
+  protected assistantLiveCommentDraft = '';
   protected readonly zoomedImage = signal<string | null>(null);
   protected readonly zoomedStudent = signal<string>('');
   protected readonly attendanceMap = signal<Record<string, boolean>>({});
@@ -685,13 +876,80 @@ export class AssistantPage {
     this.admin.payments().filter((p) => p.status === 'pending')
   );
 
+  protected readonly liveNowSessions = computed(() =>
+    this.admin.liveClasses().filter((s) => s.status === 'live')
+  );
+
   protected readonly scheduledLive = computed(() =>
-    this.admin.liveClasses().filter((s) => s.status === 'scheduled')
+    this.admin.liveClasses().filter((s) => s.status !== 'ended')
   );
 
   protected readonly activeClass = computed(() =>
     this.admin.liveClasses().find((c) => c.id === this.selectedClassId()) || this.scheduledLive()[0] || null
   );
+
+  protected readonly moderatedSession = computed(() => {
+    const selected = this.selectedLiveModerationId();
+    const list = this.admin.liveClasses();
+    return (
+      (selected ? list.find((s) => s.id === selected) : undefined) ||
+      list.find((s) => s.status === 'live') ||
+      list.find((s) => s.status === 'scheduled') ||
+      list[0] ||
+      null
+    );
+  });
+
+  protected readonly moderationAllComments = computed<LiveComment[]>(() => {
+    const ms = this.moderatedSession();
+    return ms ? this.liveComments.getComments(ms.id) : [];
+  });
+
+  protected readonly moderationPendingComments = computed(() =>
+    this.moderationAllComments().filter((c) => c.status === 'pending')
+  );
+
+  protected readonly moderationApprovedComments = computed(() =>
+    this.moderationAllComments().filter((c) => c.status === 'approved')
+  );
+
+  protected readonly pendingLiveCommentsCount = computed(() => {
+    return this.admin.liveClasses().reduce((sum, cls) => {
+      return sum + this.liveComments.getComments(cls.id).filter((c) => c.status === 'pending').length;
+    }, 0);
+  });
+
+  constructor() {
+    effect(() => {
+      for (const cls of this.admin.liveClasses()) {
+        this.liveComments.connectSession(cls.id);
+      }
+    });
+  }
+
+  protected postAssistantLiveComment(): void {
+    const ms = this.moderatedSession();
+    const text = this.assistantLiveCommentDraft.trim();
+    if (!ms || !text) return;
+    this.liveComments.postComment(ms.id, text, 'assistant');
+    this.assistantLiveCommentDraft = '';
+  }
+
+  protected approveLiveComment(sessionId: string, commentId: string): void {
+    this.liveComments.approveComment(sessionId, commentId);
+  }
+
+  protected hideLiveComment(sessionId: string, commentId: string): void {
+    this.liveComments.hideComment(sessionId, commentId);
+  }
+
+  protected pinLiveComment(sessionId: string, commentId: string): void {
+    this.liveComments.togglePin(sessionId, commentId);
+  }
+
+  protected deleteLiveComment(sessionId: string, commentId: string): void {
+    this.liveComments.deleteComment(sessionId, commentId);
+  }
 
   protected readonly questions = signal<StudentQuestion[]>([
     {

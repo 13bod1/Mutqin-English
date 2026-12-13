@@ -23,6 +23,7 @@ import { LiveClassService } from '../../core/data/live-class.service';
 import { LanguageService } from '../../core/i18n/language.service';
 import { LocalizePipe, TranslatePipe } from '../../core/i18n/translate.pipe';
 import { LiveStatus } from '../../core/models/live';
+import { LiveCommentsService } from '../../core/services/live-comments.service';
 import {
   NativeLiveStreamingService,
   OBS_INGEST_PRESETS,
@@ -443,7 +444,12 @@ import { LiveQnaComponent } from './live-qna.component';
                 [class]="activeTab() === 'chat' ? 'border-b-2 border-primary bg-surface text-primary' : 'text-ink-muted hover:text-ink'"
               >
                 <lucide-icon name="message-circle" [size]="15" />
-                Live Chat
+                {{ i18n.lang() === 'ar' ? 'الشات المباشر' : 'Live Chat' }}
+                @if (pendingCommentsCount() > 0) {
+                  <span class="rounded-full bg-amber-500 px-1.5 py-0.5 text-[0.625rem] font-extrabold text-white">
+                    {{ pendingCommentsCount() }}
+                  </span>
+                }
               </button>
               <button
                 type="button"
@@ -458,7 +464,7 @@ import { LiveQnaComponent } from './live-qna.component';
 
             <div class="flex-1 overflow-hidden">
               @if (activeTab() === 'chat') {
-                <app-live-chat class="h-full block" [messages]="chat() ?? []" [moderator]="true"
+                <app-live-chat class="h-full block" [sessionId]="s.id" [messages]="chat() ?? []" [moderator]="true"
                   [mode]="status() === 'live' && chatOn() ? 'open' : status() === 'ended' ? 'closed' : 'notStarted'" [online]="s.viewers ?? 0"
                   [opensAt]="(s.startsAt | date: 'h:mm a' : 'Africa/Cairo' : i18n.lang()) ?? ''" />
               } @else {
@@ -480,6 +486,7 @@ export class LiveStudioPage implements OnInit {
   private readonly sanitizer = inject(DomSanitizer);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly streaming = inject(NativeLiveStreamingService);
+  private readonly liveComments = inject(LiveCommentsService);
 
   protected readonly studioVideo = viewChild<ElementRef<HTMLVideoElement>>('studioVideo');
 
@@ -493,7 +500,10 @@ export class LiveStudioPage implements OnInit {
   private readonly record = signal(true);
   private readonly slow = signal(false);
 
-  protected readonly activeTab = signal<'chat' | 'qna'>('qna');
+  protected readonly activeTab = signal<'chat' | 'qna'>('chat');
+  protected readonly pendingCommentsCount = computed(() =>
+    this.liveComments.getComments(this.id()).filter((c) => c.status === 'pending').length
+  );
   protected readonly archivedLectureId = signal<string | null>(null);
   protected readonly syncSavedMsg = signal<string | null>(null);
 
@@ -541,6 +551,13 @@ export class LiveStudioPage implements OnInit {
         if (stream) {
           videoEl.play().catch(() => {});
         }
+      }
+    });
+
+    effect(() => {
+      const id = this.id();
+      if (id) {
+        this.liveComments.connectSession(id);
       }
     });
 
@@ -621,6 +638,8 @@ export class LiveStudioPage implements OnInit {
       this.admin.saveLive({
         ...s,
         status: 'ended',
+        playbackUrl: res.lecture.videoUrl || s.playbackUrl,
+        replayUntil: s.replayUntil || new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
         stats: s.stats ?? { durationMin: s.durationMin || 60, attended: Math.max(s.seatsTaken, 1), questions: 12 },
       });
     }

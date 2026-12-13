@@ -185,22 +185,51 @@ type View = 'locked' | 'scheduled' | 'live' | 'ended';
                 </div>
               }
               @case ('ended') {
-                <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center sm:gap-4">
-                  <span class="grid h-12 w-12 place-items-center rounded-full bg-success-soft text-success sm:h-16 sm:w-16"><lucide-icon name="circle-check" [size]="28" /></span>
-                  <p class="font-display text-xl font-bold sm:text-2xl">{{ 'live.ended.title' | t }}</p>
-                  <p class="hide-mobile text-sm text-white/80">{{ 'live.ended.text' | t }}</p>
-                  @if (s.stats; as st) {
-                    <div class="hide-mobile flex gap-2 rounded-card-lg bg-white/10 px-2 py-3">
-                      <div class="w-28 text-center"><p class="font-display text-xl font-bold">{{ st.durationMin }}m</p><p class="text-xs text-white/70">{{ 'live.ended.duration' | t }}</p></div>
-                      <div class="w-28 text-center"><p class="font-display text-xl font-bold">{{ st.attended }}</p><p class="text-xs text-white/70">{{ 'live.ended.attended' | t }}</p></div>
-                      <div class="w-28 text-center"><p class="font-display text-xl font-bold">{{ st.questions }}</p><p class="text-xs text-white/70">{{ 'live.ended.questions' | t }}</p></div>
-                    </div>
-                  }
-                  <div class="flex gap-2 sm:gap-3">
-                    <a routerLink="/lectures" class="btn btn-light btn-sm sm:btn"><lucide-icon name="circle-play" [size]="16" />{{ 'live.ended.replay' | t }}</a>
-                    <a routerLink="/quizzes" class="btn btn-outline-light btn-sm sm:btn"><lucide-icon name="list-checks" [size]="16" />{{ 'live.ended.quiz' | t }}</a>
+                @if (replaySource().kind === 'video') {
+                  <div class="relative h-full w-full bg-black">
+                    <video
+                      controls
+                      playsinline
+                      [src]="replaySource().resolvedUrl"
+                      class="h-full w-full object-contain bg-black"
+                    ></video>
+                    <span class="pointer-events-none absolute start-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 font-display text-xs font-bold text-white shadow">
+                      <lucide-icon name="circle-play" [size]="13" />
+                      {{ 'live.viewReplay' | t }}
+                    </span>
                   </div>
-                </div>
+                } @else if (safeReplayIframeUrl()) {
+                  <div class="relative h-full w-full bg-black">
+                    <iframe
+                      class="h-full w-full border-0"
+                      [src]="safeReplayIframeUrl()"
+                      title="Session Replay"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowfullscreen
+                    ></iframe>
+                    <span class="pointer-events-none absolute start-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 font-display text-xs font-bold text-white shadow">
+                      <lucide-icon name="circle-play" [size]="13" />
+                      {{ 'live.viewReplay' | t }}
+                    </span>
+                  </div>
+                } @else {
+                  <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center sm:gap-4">
+                    <span class="grid h-12 w-12 place-items-center rounded-full bg-success-soft text-success sm:h-16 sm:w-16"><lucide-icon name="circle-check" [size]="28" /></span>
+                    <p class="font-display text-xl font-bold sm:text-2xl">{{ 'live.ended.title' | t }}</p>
+                    <p class="hide-mobile text-sm text-white/80">{{ 'live.ended.text' | t }}</p>
+                    @if (s.stats; as st) {
+                      <div class="hide-mobile flex gap-2 rounded-card-lg bg-white/10 px-2 py-3">
+                        <div class="w-28 text-center"><p class="font-display text-xl font-bold">{{ st.durationMin }}m</p><p class="text-xs text-white/70">{{ 'live.ended.duration' | t }}</p></div>
+                        <div class="w-28 text-center"><p class="font-display text-xl font-bold">{{ st.attended }}</p><p class="text-xs text-white/70">{{ 'live.ended.attended' | t }}</p></div>
+                        <div class="w-28 text-center"><p class="font-display text-xl font-bold">{{ st.questions }}</p><p class="text-xs text-white/70">{{ 'live.ended.questions' | t }}</p></div>
+                      </div>
+                    }
+                    <div class="flex gap-2 sm:gap-3">
+                      <a routerLink="/lectures" class="btn btn-light btn-sm sm:btn"><lucide-icon name="circle-play" [size]="16" />{{ 'live.ended.replay' | t }}</a>
+                      <a routerLink="/quizzes" class="btn btn-outline-light btn-sm sm:btn"><lucide-icon name="list-checks" [size]="16" />{{ 'live.ended.quiz' | t }}</a>
+                    </div>
+                  </div>
+                }
               }
               @case ('locked') {
                 <div class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 p-4 text-center sm:gap-4">
@@ -249,7 +278,7 @@ type View = 'locked' | 'scheduled' | 'live' | 'ended';
 
             <div class="flex-1 overflow-hidden">
               @if (activeTab() === 'chat') {
-                <app-live-chat class="h-full block" [messages]="chat() ?? []" [mode]="chatMode()" [online]="s.viewers ?? 0"
+                <app-live-chat class="h-full block" [sessionId]="s.id" [messages]="chat() ?? []" [mode]="chatMode()" [online]="s.viewers ?? 0"
                   [opensAt]="(s.startsAt | date: 'h:mm a' : 'Africa/Cairo' : i18n.lang()) ?? ''" />
               } @else {
                 <app-live-qna class="h-full block" [sessionId]="s.id" />
@@ -363,6 +392,18 @@ export class LiveSessionPage {
 
   protected readonly safeIframeUrl = computed<SafeResourceUrl | null>(() => {
     const p = this.activePlayback();
+    if (p.kind === 'youtube' || p.kind === 'twitch' || p.kind === 'vimeo' || p.kind === 'iframe') {
+      return this.sanitizer.bypassSecurityTrustResourceUrl(p.resolvedUrl);
+    }
+    return null;
+  });
+
+  protected readonly replaySource = computed(() =>
+    resolveStreamSource(this.session()?.playbackUrl)
+  );
+
+  protected readonly safeReplayIframeUrl = computed<SafeResourceUrl | null>(() => {
+    const p = this.replaySource();
     if (p.kind === 'youtube' || p.kind === 'twitch' || p.kind === 'vimeo' || p.kind === 'iframe') {
       return this.sanitizer.bypassSecurityTrustResourceUrl(p.resolvedUrl);
     }
