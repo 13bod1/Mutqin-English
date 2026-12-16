@@ -6,34 +6,50 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     name: Build & Test Project
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
-          cache: 'npm'
+          node-version: 22
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Angular Unit Tests
-        run: npx ng test --watch=false --browsers=ChromeHeadlessCI
+      - name: Run Angular Unit Tests with Coverage
+        run: npx ng test --watch=false --browsers=ChromeHeadlessCI --code-coverage
         env:
           CHROME_BIN: /usr/bin/google-chrome
 
-      - name: Upload JUnit Test Report
-        uses: actions/upload-artifact@v4
+      - name: Generate Test and Coverage Screenshots
+        if: always()
+        run: |
+          python3 qa/academic-project-one/scripts/generate_ci_evidence.py \
+            --junit test-reports/junit/junit-test-report.xml \
+            --coverage coverage/mutqin-english \
+            --output qa/academic-project-one/evidence/ci
+
+      - name: Upload JUnit, Coverage, and Screenshot Evidence
+        uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: junit-test-results
-          path: test-reports/junit/
+          name: qa-test-evidence
+          path: |
+            test-reports/junit/
+            coverage/mutqin-english/
+            qa/academic-project-one/evidence/ci/
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Build Angular Application
         run: npm run build
