@@ -23,13 +23,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: 'npm'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -39,35 +39,49 @@ jobs:
 
       - name: Verify Vercel Authentication
         id: check-token
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          if vercel whoami --token="${{ secrets.VERCEL_TOKEN }}" >/dev/null 2>&1; then
+          if [ -n "$VERCEL_TOKEN" ] && vercel whoami --token="$VERCEL_TOKEN" >/dev/null 2>&1; then
             echo "valid=true" >> "$GITHUB_OUTPUT"
             echo "Vercel token is valid."
           else
             echo "valid=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Vercel token is invalid or not configured. Production deployment is handled automatically by native Vercel GitHub integration."
+            echo "::notice::Vercel CLI deployment skipped because VERCEL_TOKEN is not valid or not configured. The repository currently expects the native Vercel GitHub integration to handle deployments."
           fi
 
       - name: Pull Vercel Environment Information (Production)
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.check-token.outputs.valid == 'true'
-        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Build Project Artifacts (Production)
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.check-token.outputs.valid == 'true'
-        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --prod --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Deploy Project Artifacts to Vercel (Production)
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.check-token.outputs.valid == 'true'
-        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+        run: vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Pull Vercel Environment Information (Preview)
         if: github.event_name == 'pull_request' && steps.check-token.outputs.valid == 'true'
-        run: vercel pull --yes --environment=preview --token=${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=preview --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Build Project Artifacts (Preview)
         if: github.event_name == 'pull_request' && steps.check-token.outputs.valid == 'true'
-        run: vercel build --token=${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Deploy Project Artifacts to Vercel (Preview)
         if: github.event_name == 'pull_request' && steps.check-token.outputs.valid == 'true'
-        run: vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }}
+        run: vercel deploy --prebuilt --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
